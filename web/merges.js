@@ -6,6 +6,8 @@
 //   { number: { du: [ {…}, {…} ] } }                           several contexts, first match wins
 //   { number: { du: null } }                                   its own form (cancels an inherited merge)
 
+import { labelName } from "./lib/index.js";
+
 /** "case=gen,dat|number=pl" or { case: ["gen"] } -> [[feature, values]] */
 function specPairs(spec) {
   if (!spec) return [];
@@ -47,11 +49,11 @@ export function rowsToSpec(rows) {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** "du → pl only when case is gen or voc" */
+/** "number du uses the pl form, only when case is gen or voc" */
 export function describeRow(r) {
-  const to = r.to === null ? "its own form" : `the ${r.to} form`;
-  const when = r.when.filter(([f, v]) => f && v.length).map(([f, v]) => `${f} is ${v.join(" or ")}`).join(" and ");
-  return `${r.feature} ${r.from} uses ${to}${when ? `, only when ${when}` : ""}`;
+  const to = r.to === null ? "its own form" : `the ${labelName(r.to)} form`;
+  const when = r.when.filter(([f, v]) => f && v.length).map(([f, v]) => `${labelName(f)} is ${v.map(labelName).join(" or ")}`).join(" and ");
+  return `${labelName(r.feature)} ${labelName(r.from)} uses ${to}${when ? `, only when ${when}` : ""}`;
 }
 
 /**

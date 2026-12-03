@@ -1,7 +1,7 @@
 // Distributional statistics about the dictionary as a word list (each entry
 // counted once), not about how often words occur in real text.
 
-import { cellKey, describeMerge } from "./features.ts";
+import { cellKey, describeMerge, labelName, labelSpec } from "./features.ts";
 import type { Lexicon, WordAnalysis } from "./lexicon.ts";
 import { Stepwise, runAll, type Progress } from "./stepwise.ts";
 import { DictionaryError } from "./types.ts";
@@ -309,7 +309,22 @@ function* lexiconSteps(lex: Lexicon, words: readonly WordAnalysis[], top: number
 
 const pct = (x: number, d = 0) => `${(x * 100).toFixed(d)}%`;
 
-export function formatStatistics(s: Statistics): string {
+/** `labels`: write categories for people ("number sg, case nom") rather than as typed ("number=sg|case=nom"). */
+export function formatStatistics(s: Statistics, opts: { labels?: boolean } = {}): string {
+  /** "class: spec" or "class: spec (no rule)". */
+  const classSpec = (k: string) => (opts.labels
+    ? k.replace(/^(.*): (\S+)( \(no rule\))?$/, (_, cls: string, spec: string, note = "") => `${cls}: ${labelSpec(spec)}${note}`)
+    : k);
+  const relabel = (rows: Ranked[]): Ranked[] => rows.map(([k, n, share]) => [classSpec(k), n, share]);
+  /** "feature: du → pl when case=gen". */
+  const merge = (k: string) => (opts.labels
+    ? k.replace(/^(\S+): (\S+) → (\S+?)(?: when (\S+))?$/, (_, f: string, from: string, to: string, when?: string) =>
+        `${labelName(f)}: ${labelName(from)} → ${labelName(to)}${when ? ` when ${labelSpec(when)}` : ""}`)
+    : k);
+  /** "class · feature: a = b". */
+  const contrast = (k: string) => (opts.labels
+    ? k.replace(/ · (\S+): (\S+) = (\S+)$/, (_, f: string, a: string, b: string) => ` · ${labelName(f)}: ${labelName(a)} = ${labelName(b)}`)
+    : k);
   const out: string[] = [];
   const add = (line = "") => out.push(line);
   add(`=== Dictionary statistics (${s.source}${s.pos_filter ? `, ${s.pos_filter} only` : ""}) ===`);
@@ -362,17 +377,17 @@ export function formatStatistics(s: Statistics): string {
   for (const [name, r] of Object.entries(x.irregularity_by_pattern)) {
     add(`  ${name}: ${r.words} lexeme${r.words === 1 ? "" : "s"} — overrides ${r.with_overrides} (${pct(r.share)}), merges ${r.with_own_merges}, stems ${r.with_own_stems}`);
   }
-  list("Most overridden", x.most_overridden, false);
-  list("Missing forms", x.missing_forms, false);
+  list("Most overridden", relabel(x.most_overridden), false);
+  list("Missing forms", relabel(x.missing_forms), false);
   if (x.merges.length) {
     add();
     add("Merges in effect (lexemes: set by language / class / lexeme)");
-    for (const m of x.merges) add(`  ${m.merge}  ${m.words}: ${m.by_level.language} / ${m.by_level.pattern} / ${m.by_level.word}`);
+    for (const m of x.merges) add(`  ${merge(m.merge)}  ${m.words}: ${m.by_level.language} / ${m.by_level.pattern} / ${m.by_level.word}`);
   }
   if (x.syncretism.length) {
     add();
     add("Accidental syncretism: forms differing in one feature that coincide (always / in some contexts / of lexemes)");
-    for (const r of x.syncretism) add(`  ${r.contrast}  ${r.always} / ${r.partly} / ${r.words}`);
+    for (const r of x.syncretism) add(`  ${contrast(r.contrast)}  ${r.always} / ${r.partly} / ${r.words}`);
   }
   return out.join("\n");
 }

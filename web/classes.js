@@ -1,5 +1,6 @@
 import { mergeEditor, specToRows, rowsToSpec, describeRow } from "./merges.js";
 import { createCheckRunner, progressText } from "./checks.js";
+import { labelName } from "./lib/index.js";
 
 // Classes tab: create and edit inflection classes (patterns) while the dictionary is open.
 // The draft definition is the single source of truth: the structured fields and the JSON
@@ -136,10 +137,12 @@ export function createClassEditor(ui) {
   function usersLine() {
     if (ed.name === null) return null;
     const users = lex().words.filter((w) => w.pattern === ed.name);
-    if (!users.length) return h("p", { class: "muted" }, "No lexemes use this class yet.");
-    return h("p", { class: "class-users" }, "Lexemes: ",
+    const { extendedBy } = lex().patternUsage(ed.name);
+    const based = extendedBy.length ? h("p", { class: "class-users" }, `Classes based on it: ${extendedBy.join(", ")}`) : null;
+    if (!users.length) return [h("p", { class: "muted" }, "Contains no lexemes."), based];
+    return [h("p", { class: "class-users" }, `Contains ${plural(users.length, "lexeme")}: `,
       users.slice(0, 30).map((w, i) => [i ? ", " : "", h("a", { class: "word-link", onclick: () => goToWord(w.id) }, w.stem)]),
-      users.length > 30 ? ` and ${users.length - 30} more` : "");
+      users.length > 30 ? ` and ${users.length - 30} more` : ""), based];
   }
 
   /** Parts of speech hidden by the list's filter (remembered between visits). */
@@ -353,7 +356,7 @@ export function createClassEditor(ui) {
               refreshSoon();
             },
           });
-          return h("tr", {}, h("td", { class: "mono" }, k === "*" ? "other" : k), h("td", {}, input));
+          return h("tr", {}, h("td", {}, k === "*" ? "other" : k.split(".").map(labelName).join(" · ")), h("td", {}, input));
         })));
     })));
   }
@@ -433,10 +436,6 @@ export function createClassEditor(ui) {
     }
 
     if (ok && ed.name !== null) {
-      const { words, extendedBy } = lex().patternUsage(ed.name);
-      if (words || extendedBy.length) {
-        problems.push(h("p", { class: "muted" }, `Saving regenerates ${plural(words, "lexeme")} in this class${extendedBy.length ? ` and the lexemes of ${extendedBy.join(", ")}` : ""}.`));
-      }
       problems.push(h("div", { id: "class-check" }));
     }
     ed.ready = ok;

@@ -361,5 +361,8 @@ export function createFileManager(ui) {
     }
   }
 
-  return { renderOpen, renderNew, renderImport, renderDetails, renderAlphabet, saveZip, duplicate };
+  /** Have the Alphabet page open with this letter in its editor. */
+  const selectLetter = (letter) => { selectedLetter = letter; };
+
+  return { renderOpen, renderNew, renderImport, renderDetails, renderAlphabet, selectLetter, saveZip, duplicate };
 }

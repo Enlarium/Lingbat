@@ -4,6 +4,7 @@
 // follow renames and removals. Saving replaces the grammar all-or-nothing.
 
 import { createCheckRunner, progressText } from "./checks.js";
+import { labelSpec } from "./lib/index.js";
 
 const RESERVED = /[=|,.*\s]/;
 
@@ -40,10 +41,13 @@ export function createPosEditor(ui) {
     ed.isNew = false;
   }
 
-  function open(name) {
-    if (name === ed.name && ed.draft && !ed.isNew) return;
-    if (!confirmDiscard()) return;
-    load(name);
+  /** Open a part of speech, optionally with one of its features' panel. */
+  function open(name, feature = null) {
+    if (name !== ed.name || !ed.draft || ed.isNew) {
+      if (!confirmDiscard()) return;
+      load(name);
+    } else if (!feature) return;
+    if (feature) ed.openFeature = feature;
     render();
   }
 
@@ -160,7 +164,7 @@ export function createPosEditor(ui) {
           h("button", { title: "Move down", disabled: i === order.length - 1, onclick: () => apply((d) => grammar.moveParadigmFeature(d, ed.name, f, i + 1)) }, "↓")),
         h("td", {}, h("a", { class: "word-link feature-name", onclick: () => { ed.openFeature = ed.openFeature === f ? null : f; render(); } }, f)),
         h("td", {}, def.values.join(" · "),
-          def.applies_when ? h("div", { class: "muted small" }, `only when ${specText(def.applies_when)}`) : null,
+          def.applies_when ? h("div", { class: "muted small" }, `only when ${labelSpec(specText(def.applies_when))}`) : null,
           shared.length ? h("div", { class: "muted small" }, `also in ${shared.join(", ")}`) : null),
         h("td", { class: "actions" },
           h("button", { title: "Lexemes have one value of it instead of a form for each", onclick: () => apply((d) => grammar.setFeatureRole(d, ed.name, f, "intrinsic")) }, "Make intrinsic"),
@@ -231,7 +235,7 @@ export function createPosEditor(ui) {
           return grammar.setFeatureRole(next, ed.name, f, role.value);
         }),
       }, "Add"),
-      h("p", { class: "hint" }, "Inflected: each lexeme has a form for every value; each base class of this part of speech gets a slot with empty endings to fill in under Inflection classes. Intrinsic: each lexeme has one value (like a noun's gender), chosen in the lexeme editor. Features not listed don't apply."));
+      h("p", { class: "hint" }, "Inflected: each lexeme has a form for every value; each base class of this part of speech gets empty endings to fill in under Inflection classes. Intrinsic: each lexeme has one value (like a noun's gender), chosen in the lexeme editor. Features not listed don't apply."));
   }
 
   // ---- checking and preview ----------------------------------------------------------
@@ -256,10 +260,6 @@ export function createPosEditor(ui) {
     } catch (e) {
       ok = false;
       problems.push(h("div", { class: "msg error" }, errorText(e)));
-    }
-    if (!ed.isNew && isDirty() && ok) {
-      const u = grammar.partOfSpeechUsage(current(), ed.name);
-      if (u.classes.length || u.words) problems.push(h("p", { class: "muted" }, `Saving regenerates ${plural(u.classes.length, "class", "classes")} and ${plural(u.words, "lexeme")}.`));
     }
     problems.push(h("div", { id: "pos-check" }));
     fill($("#pos-problems"), problems);

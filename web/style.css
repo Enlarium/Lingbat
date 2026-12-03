@@ -148,6 +148,9 @@ table.grid thead th { position: static; }
 .split > * { min-width: 0; }
 table.grid th.colhead.wide { text-align: left; }
 table.grid td.span { text-align: center; vertical-align: middle; }
+.form-group h4 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }
+.form-group + .form-group { margin-top: 18px; }
+td.form.shared { vertical-align: middle; border-right: 1px solid var(--line); }
 
 /* hover tooltip: pronunciation and notes */
 #tooltip { position: absolute; z-index: 10; max-width: 420px; padding: 7px 10px; border-radius: 6px; background: var(--text); color: var(--bg); box-shadow: 0 4px 14px rgb(0 0 0 / .2); pointer-events: none; }
@@ -202,6 +205,7 @@ nav { overflow: visible; }
 /* search results */
 #tab-search h3:first-child { margin-top: 0; }
 .list.search-words { max-height: none; margin-bottom: 8px; }
+.list.search-words li { align-items: baseline; }
 
 /* parts of speech */
 table.pos-features { width: 100%; }

@@ -630,6 +630,25 @@ export class Lexicon {
       .map((e) => this.view(e));
   }
 
+  /**
+   * Lexemes whose stem, gloss, note, stems or other text fields contain the text.
+   * `match` names the field, when it isn't the stem or gloss (which are shown anyway).
+   */
+  searchWords(query: string): Array<{ word: WordView; match?: string }> {
+    const q = this.key(query.trim());
+    if (!q) return [];
+    const has = (t: unknown): boolean => typeof t === "string" && this.key(t).includes(q);
+    const out: Array<{ word: WordView; match?: string }> = [];
+    for (const e of this.entries.values()) {
+      const { stem, gloss, pos: _p, pattern: _c, stems, ...rest } = e.def;
+      if (has(stem) || has(gloss)) { out.push({ word: this.view(e) }); continue; }
+      const fields = [...Object.entries(stems ?? {}).map(([k, v]) => [`${k} stem`, v] as const), ...Object.entries(rest)];
+      const found = fields.find(([, v]) => has(v));
+      if (found) out.push({ word: this.view(e), match: `${found[0]}: ${found[1]}` });
+    }
+    return out;
+  }
+
   /** Every cell of a word, including merged cells (which repeat their canonical form). */
   paradigm(id: number): ParadigmCell[] {
     const e = this.entries.get(id);

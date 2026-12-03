@@ -2,10 +2,11 @@
 // and handle loading/saving itself (fetch, File System Access API, localStorage, ...).
 
 export { Lexicon, ChangeCheck, type WordView, type WordAnalysis, type LanguageSettings } from "./lexicon.ts";
+export { searchSettings, type SearchHit, type SearchArea } from "./search.ts";
 export { Stepwise, type Progress } from "./stepwise.ts";
 export { statistics, statisticsStepwise, formatStatistics, STAT_SOURCES, type Statistics, type StatisticsOptions, type StatSource } from "./stats.ts";
 export { CompiledPattern } from "./patterns.ts";
-export { FeatureSpace, parseSpec, specMatches, specToString, cellKey } from "./features.ts";
+export { FeatureSpace, parseSpec, specMatches, specToString, cellKey, groupCells, labelName, labelSpec, type CellGroup } from "./features.ts";
 export { Orthography, type Transcription } from "./orthography.ts";
 export { SpellingRules, BUILT_IN_CLASSES, CONSTRAINTS, POSITIONS, type SpellingProblem, type Constraint } from "./spelling.ts";
 export { parseAlphabet } from "./alphabet.ts";

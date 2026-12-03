@@ -3,7 +3,7 @@
 import {
   Lexicon, DictionaryError, CollisionError, grammar, statisticsStepwise, Orthography, BUILT_IN_CLASSES, parseAlphabet,
   packLanguage, unpackLanguage, slug, undoTarget, readChain, versionText, describeChanges, formatStatistics, groupCollisions,
-  formatMerges,
+  formatMerges, searchSettings, groupCells, labelName, labelSpec,
 } from "./lib/index.js";
 import { createClassEditor } from "./classes.js";
 import { createPosEditor } from "./pos.js";
@@ -153,7 +153,7 @@ function workOnForms() {
     }
     if (lex.pendingForms) {
       $("#forms-progress").hidden = false;
-      $("#forms-progress").textContent = `Working out forms… ${Math.floor(100 * (total - lex.pendingForms) / total)}%`;
+      $("#forms-progress").textContent = `Loading forms… ${Math.floor(100 * (total - lex.pendingForms) / total)}%`;
       setTimeout(step, 0);
     } else {
       $("#forms-progress").hidden = true;
@@ -177,7 +177,7 @@ function waitingForForms(box) {
   const lex = state.lex;
   if (!lex?.pendingForms) return false;
   const pct = Math.floor(100 * (1 - lex.pendingForms / Math.max(lex.wordCount, 1)));
-  fill(box, h("p", { class: "muted" }, `Working out the forms of every lexeme first… ${pct}%`));
+  fill(box, h("p", { class: "muted" }, `Loading forms… ${pct}%`));
   return true;
 }
 
@@ -347,6 +347,11 @@ function goToWord(id) {
   state.selectedId = id;
   showTab("words");
   renderWordList();
+  const row = listRows.findIndex((w) => w.id === id);
+  if (row >= 0 && listRows.length > VIRTUAL_FROM) { // a long list draws only the rows in view: scroll there first
+    $("#word-list").scrollTop = Math.max(0, row - 3) * ROW_HEIGHT;
+    drawVisibleRows();
+  }
   document.querySelector("#word-list li.selected")?.scrollIntoView({ block: "nearest" });
 }
 
@@ -374,8 +379,8 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
     const clash = clashes.get(c.canonical);
     const cls = [c.merged ? "merged" : c.status, clash ? "collides" : ""].join(" ");
     const text = c.forms.length ? c.forms.join(" / ") : "—";
-    const notes = [c.key];
-    if (c.merged) notes.push(`duplicate form of ${c.canonical}`);
+    const notes = [labelSpec(c.key)];
+    if (c.merged) notes.push(`duplicate form of ${labelSpec(c.canonical)}`);
     else if (c.status === "override") notes.push("non-standard form");
     else if (c.status === "missing") notes.push("no form");
     if (clash) notes.push(`identical to: ${clash.join("; ")}`);
@@ -388,21 +393,21 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
     const rows = shown.map((c) => {
       const { clash, cls, text, notes } = cellInfo(c);
       const note = c.merged
-        ? h("span", {}, "duplicate form of ", h("code", {}, c.canonical))
+        ? h("span", {}, `duplicate form of ${labelSpec(c.canonical)}`)
         : c.status === "override" ? h("span", { class: "tag warn" }, "non-standard form")
         : c.status === "missing" ? h("span", { class: "muted" }, "no form")
         : null;
       return h("tr", { class: cls },
-        h("td", { class: "mono" }, c.key),
+        h("td", {}, labelSpec(c.key)),
         h("td", { class: opts.onCell ? "form editable" : "form", ...tip(c.forms, notes), ...clickable(c) }, text),
         h("td", {}, note, clash ? h("span", { class: "tag bad", "data-notes": clash.join("\n") }, "identical form") : null));
     });
-    return h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Cell"), h("th", {}, "Form"), h("th", {}, ""))), h("tbody", {}, rows));
+    return h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Categories"), h("th", {}, "Form"), h("th", {}, ""))), h("tbody", {}, rows));
   };
 
-  const tableView = (shown, rowFeat) => {
+  const tableView = (shown, rowFeat, features) => {
     // Features fixed by a filter don't need a column of their own.
-    const colFeats = order.filter((x) => x !== rowFeat && !filters.values.get(x));
+    const colFeats = features.filter((x) => x !== rowFeat && !filters.values.get(x));
     const rowVals = rowFeat ? pattern.space.get(rowFeat).values.filter((v) => shown.some((c) => c.values[rowFeat] === v)) : [];
     if (shown.some((c) => rowFeat && c.values[rowFeat] === undefined)) rowVals.push(undefined);
     if (!rowFeat) rowVals.push(undefined);
@@ -418,12 +423,12 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
 
     const head = colFeats.length
       ? colFeats.map((feat, level) => {
-          const ths = [h("th", { class: "axis" }, feat)];
+          const ths = [h("th", { class: "axis" }, labelName(feat))];
           for (let i = 0; i < cols.length;) {
             let j = i + 1;
             const prefix = (col) => col.combo.slice(0, level + 1).join("\u0000");
             while (j < cols.length && prefix(cols[j]) === prefix(cols[i])) j++;
-            ths.push(h("th", { colSpan: j - i, class: j - i > 3 ? "colhead wide" : "colhead" }, cols[i].combo[level] ?? ""));
+            ths.push(h("th", { colSpan: j - i, class: j - i > 3 ? "colhead wide" : "colhead" }, labelName(cols[i].combo[level] ?? "")));
             i = j;
           }
           return h("tr", {}, ths);
@@ -438,7 +443,7 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
       const tds = [];
       row.forEach((cell, c) => {
         if (covered[r][c]) return;
-        if (!cell) { tds.push(h("td", { class: "na", "data-notes": "no such cell" })); return; }
+        if (!cell) { tds.push(h("td", { class: "na", "data-notes": "no such form" })); return; }
         const key = cell.canonical;
         let w = 1;
         while (c + w < row.length && same(r, c + w, key)) w++;
@@ -451,23 +456,41 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
         const { cls, text, notes } = cellInfo(source ?? cell);
         // Every cell the span covers, then the notes (non-standard, no form, identical to …).
         const joined = members.length > 1
-          ? [...members.map((m) => m.key), ...notes.slice(1)]
+          ? [...members.map((m) => labelSpec(m.key)), ...notes.slice(1)]
           : notes;
         tds.push(h("td", { ...span, class: `form ${cls}${members.length > 1 ? " span" : ""}${opts.onCell ? " editable" : ""}`, ...tip((source ?? cell).forms, joined), ...clickable(source ?? cell) }, text));
       });
-      return h("tr", {}, h("th", { class: "rowhead" }, rowVals[r] ?? "—"), tds);
+      return h("tr", {}, h("th", { class: "rowhead" }, labelName(rowVals[r] ?? "—")), tds);
     });
     return h("table", { class: "grid" }, h("thead", {}, head), h("tbody", {}, body));
   };
+
+  /** The features one table shows, and the one down its rows. */
+  const layoutOf = (group) => {
+    const features = order.filter((x) => group.cells.some((c) => c.values[x] !== undefined));
+    // Default rows: the feature with the most values (the last one on a tie), which keeps tables tall rather than wide.
+    const count = (x) => new Set(group.cells.map((c) => c.values[x]).filter((v) => v !== undefined)).size;
+    const widest = features.reduce((best, x) => (count(x) >= count(best) ? x : best), features[0]);
+    return { features, rowFeat: features.includes(filters.row) ? filters.row : widest };
+  };
+  // Kinds of form (finite verbs; participles; …) get a table each.
+  const groups = groupCells(pattern.space, order, cells);
+
+  const tables = (shown) => groups.map((group) => {
+    const mine = group.cells.filter((c) => shown.includes(c));
+    if (groups.length > 1 && !mine.length) return null;
+    const { features, rowFeat } = layoutOf(group);
+    const table = tableView(mine, rowFeat, features);
+    return group.by
+      ? h("div", { class: "form-group" }, h("h4", {}, `${labelName(group.by.feature)}: ${group.by.values.map(labelName).join(", ")}`), table)
+      : table;
+  });
 
   const draw = () => {
     // Ignore filters naming a feature or value this paradigm no longer has (after a grammar change).
     const active = [...filters.values].filter(([feat, v]) => v && order.includes(feat) && pattern.space.get(feat).values.includes(v));
     const shown = cells.filter((c) => active.every(([feat, v]) => c.values[feat] === v));
     const layout = state.layout;
-    // Default rows: the feature with the most values (the last one on a tie), which keeps tables tall rather than wide.
-    const widest = order.reduce((best, f) => (pattern.space.get(f).values.length >= pattern.space.get(best).values.length ? f : best), order[0]);
-    let rowFeat = order.includes(filters.row) ? filters.row : widest;
 
     const toolbar = h("div", { class: "toolbar" });
     toolbar.append(h("div", { class: "segmented" },
@@ -477,16 +500,18 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
       }, v === "table" ? "Table" : "List"))));
     if (layout === "table" && order.length > 1) {
       const sel = h("select", { onchange: (ev) => { filters.row = ev.target.value; draw(); } },
-        order.map((x) => h("option", { value: x }, x)));
-      sel.value = rowFeat;
+        // With several tables, each chooses its own rows unless a feature is picked.
+        groups.length > 1 ? h("option", { value: "" }, "automatic") : null,
+        order.map((x) => h("option", { value: x }, labelName(x))));
+      sel.value = groups.length > 1 ? (order.includes(filters.row) ? filters.row : "") : layoutOf(groups[0]).rowFeat;
       toolbar.append(h("label", {}, "Rows", sel));
     }
     if (order.length > 1) {
       for (const feat of order) {
         const sel = h("select", { onchange: (ev) => { filters.values.set(feat, ev.target.value); draw(); } },
-          h("option", { value: "" }, "any"), pattern.space.get(feat).values.map((v) => h("option", { value: v }, v)));
+          h("option", { value: "" }, "any"), pattern.space.get(feat).values.map((v) => h("option", { value: v }, labelName(v))));
         sel.value = active.some(([x]) => x === feat) ? filters.values.get(feat) : "";
-        toolbar.append(h("label", {}, feat, sel));
+        toolbar.append(h("label", {}, labelName(feat), sel));
       }
     }
     toolbar.append(
@@ -502,7 +527,7 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
       ? "Hover over a form for its pronunciation, grammatical categories and any problems."
       : "Hover over a form for its grammatical categories and any problems.");
     fill(box, toolbar,
-      h("div", { class: "table-wrap" }, layout === "table" ? tableView(shown, rowFeat) : listView(shown)),
+      h("div", { class: "table-wrap" }, layout === "table" ? tables(shown) : listView(shown)),
       layout === "table" ? legend : null,
       hint);
   };
@@ -514,7 +539,7 @@ function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
 function clashesFromCollisions(collisions, isMine) {
   const out = new Map();
   for (const c of collisions) {
-    const others = [...new Set(c.occurrences.filter((o) => !isMine(o)).map((o) => `${o.word} [${o.cell}]`))];
+    const others = [...new Set(c.occurrences.filter((o) => !isMine(o)).map((o) => `${o.word} [${labelSpec(o.cell)}]`))];
     if (!others.length) continue;
     for (const o of c.occurrences.filter(isMine)) out.set(o.cell, [...(out.get(o.cell) ?? []), ...others]);
   }
@@ -528,7 +553,6 @@ const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: tr
 /** Sort a list of words by the chosen order; ties fall back to stem, then gloss. */
 function sortWords(words, by) {
   const byStem = (a, b) => collator.compare(a.stem, b.stem) || collator.compare(a.gloss ?? "", b.gloss ?? "");
-  if (by === "added") return words;
   if (by === "pos") return [...words].sort((a, b) => collator.compare(a.pos, b.pos) || byStem(a, b));
   if (by === "class") return [...words].sort((a, b) => collator.compare(a.pattern, b.pattern) || byStem(a, b));
   return [...words].sort(byStem);
@@ -582,7 +606,7 @@ function renderWordList() {
   if (!lex) return fill(ul);
   if (lex.pendingForms && $("#filter-identical").checked) {
     jobs.delete(ul);
-    return fill(ul, h("li", { class: "empty" }, "Working out the forms of every lexeme first…"));
+    return fill(ul, h("li", { class: "empty" }, "Loading forms…"));
   }
   if (waits) return checkSpellingForFilter(lex, ul);
   const words = sortWords(filteredWords(), $("#word-sort").value);
@@ -653,7 +677,7 @@ $("#filter-clear").addEventListener("click", () => {
   fillFilterChoices();
   renderWordList();
 });
-$("#word-sort").value = localStorage.getItem("wordSort") ?? "az";
+$("#word-sort").value = ["az", "pos", "class"].includes(localStorage.getItem("wordSort")) ? localStorage.getItem("wordSort") : "az";
 $("#word-sort").addEventListener("change", () => { localStorage.setItem("wordSort", $("#word-sort").value); renderWordList(); });
 
 $("#word-search").addEventListener("input", renderWordList);
@@ -695,7 +719,7 @@ function renderWordDetail() {
 
   const props = [["Part of speech", w.pos], ["Class", h("a", { class: "word-link", onclick: () => { showTab("classes"); classes.open(w.pattern); } }, w.pattern)]];
   const ov = Object.entries(w.def.overrides ?? {}), mg = formatMerges(w.def.merge), st = Object.entries(w.def.stems ?? {});
-  if (ov.length) props.push(["Non-standard forms", ov.map(([spec, v]) => `${describeSpec(spec)} → ${v === null ? "no form" : [].concat(v).join(" / ")}`).join("\n")]);
+  if (ov.length) props.push(["Non-standard forms", ov.map(([spec, v]) => `${labelSpec(spec)} → ${v === null ? "no form" : [].concat(v).join(" / ")}`).join("\n")]);
   if (mg.length) props.push(["Special merges", specToRows(w.def.merge).map(describeRow).join("\n")]);
   for (const [f, v] of Object.entries(lex.intrinsicValues(w.id))) props.push([f, v]);
   if (w.def.note) props.push(["Note", w.def.note]);
@@ -765,7 +789,7 @@ function fillPatternSelect() {
   const lex = state.lex;
   const names = lex ? lex.patternNames : [];
   fill(sel,
-    h("option", { value: "" }, names.length ? "Choose…" : "No patterns in this file"),
+    h("option", { value: "" }, names.length ? "Choose…" : "No inflection classes yet"),
     names.map((n) => {
       const p = lex.getPattern(n);
       return h("option", { value: n }, `${n}  (${p.pos ?? "any part of speech"}, ${plural(p.cells.length, "form")})`);
@@ -785,18 +809,13 @@ form.elements.pattern.addEventListener("change", () => {
 let overridesDraft = {};
 let stemsDraft = {};
 
-/** "number=sg|case=nom" -> "number sg, case nom"; a bare form name stays as it is. */
-const describeSpec = (spec) => (spec.includes("=")
-  ? spec.split("|").map((p) => p.replace("=", " ").replace(/,/g, " or ")).join(", ")
-  : spec);
-
 /** The list of non-standard forms in the editor. */
 function renderOverrideList() {
   const box = $("#lexeme-overrides");
   const entries = Object.entries(overridesDraft);
   fill(box, entries.length
     ? h("ul", { class: "override-list" }, entries.map(([spec, value]) => h("li", {},
-        h("span", { class: "muted" }, describeSpec(spec)), " → ",
+        h("span", { class: "muted" }, labelSpec(spec)), " → ",
         value === null ? h("em", { class: "muted" }, "no form") : h("strong", {}, [].concat(value).join(" / ")),
         h("button", { type: "button", class: "link-button", title: "Back to the regular form", onclick: () => { delete overridesDraft[spec]; renderOverrideList(); renderPreviewSoon(); } }, "×"))))
     : h("p", { class: "muted small" }, "None."));
@@ -873,9 +892,9 @@ function openCellEditor(cell, anchor) {
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); setForm(); } if (e.key === "Escape") closeCellEditor(); });
   fill(cellPanel,
-    h("div", { class: "cell-panel-title" }, describeSpec(cell.canonical)),
+    h("div", { class: "cell-panel-title" }, labelSpec(cell.canonical)),
     found.broader.length
-      ? h("p", { class: "hint" }, `Also covered by ${found.broader.map((sp) => `“${describeSpec(sp)} → ${overridesDraft[sp] === null ? "no form" : [].concat(overridesDraft[sp]).join(" / ")}”`).join(", ")}; a form set here takes precedence for this cell.`)
+      ? h("p", { class: "hint" }, `Also covered by ${found.broader.map((sp) => `“${labelSpec(sp)} → ${overridesDraft[sp] === null ? "no form" : [].concat(overridesDraft[sp]).join(" / ")}”`).join(", ")}; a form set here takes precedence for this cell.`)
       : null,
     h("label", {}, "Form (several: separate with commas)", input),
     h("div", { class: "buttons" },
@@ -972,7 +991,7 @@ function renderPreview() {
   if (!lex) return;
   const el = form.elements;
   if (!el.stem.value.trim() || !el.pattern.value || !el.pos.value.trim()) {
-    fill(preview, h("p", { class: "muted" }, "Fill in a stem, pattern and part of speech to see the forms."));
+    fill(preview, h("p", { class: "muted" }, "Fill in a stem, class and part of speech to see the forms."));
     return;
   }
   let def, cells, collisions;
@@ -1121,7 +1140,35 @@ $("#search").addEventListener("keydown", (ev) => {
   if (state.tab === "search") showTab(state.lastTab || "words");
 });
 
-/** Words whose stem or gloss contains the text, and forms that are or start with it. */
+/** From the search results to a lexeme, with the lexeme list's own search box emptied. */
+function openFoundWord(id) {
+  $("#word-search").value = "";
+  goToWord(id);
+}
+
+const SEARCH_AREAS = [
+  ["language", "Language"], ["letter", "Letters"], ["letterClass", "Letter classes"], ["rule", "Spelling rules"],
+  ["pos", "Parts of speech"], ["feature", "Features"], ["class", "Inflection classes"],
+];
+
+/** Open the page where a search result is edited. */
+function openFound({ area, name }) {
+  if (area === "language") return showTab("info");
+  if (area === "letter") { fileManager.selectLetter(name); return showTab("alphabet"); }
+  if (area === "letterClass" || area === "rule") return showTab("spelling");
+  if (area === "class") { showTab("classes"); return classes.open(name); }
+  const paradigms = state.lex.settings().paradigms ?? {};
+  const intrinsic = state.lex.intrinsicByPos;
+  // A feature is edited under a part of speech that has it (if any does).
+  const pos = area === "pos" ? name : Object.keys(paradigms).find((p) => paradigms[p].includes(name) || intrinsic[p]?.includes(name));
+  showTab("pos");
+  if (pos !== undefined) posEditor.open(pos, area === "feature" ? name : null);
+}
+
+/**
+ * Lexemes containing the text (stem, gloss, note, …), forms that are or start with it,
+ * and everything else that can be edited and contains it.
+ */
 function renderSearch() {
   const out = $("#search-result");
   const lex = state.lex;
@@ -1129,30 +1176,46 @@ function renderSearch() {
   const q = $("#search").value.trim();
   if (!q) return fill(out);
   const k = lex.key(q);
-  const words = lex.words.filter((w) => [w.stem, w.gloss ?? ""].some((x) => lex.key(x).includes(k)));
+  const words = lex.searchWords(q);
   const exact = lex.lookup(q);
   const LIMIT = 200;
   // Longer forms starting with it, from the index's sorted keys (no need to go through every lexeme).
   const more = lex.lookupPrefix(q, LIMIT + exact.length + 1).filter((o) => lex.key(o.surface) !== k).slice(0, LIMIT);
   const formRows = (occs) => occs.map((o) => h("tr", {},
     h("td", { class: "form", ...tip([o.surface]) }, o.surface),
-    h("td", {}, wordLink(o.wordId, o.word)),
-    h("td", { class: "mono" }, o.cell),
-    h("td", { class: "mono muted", style: "white-space: pre-wrap" }, o.alsoFills.join("\n"))));
+    h("td", {}, h("a", { class: "word-link", onclick: () => openFoundWord(o.wordId) }, o.word)),
+    h("td", {}, labelSpec(o.cell)),
+    h("td", { class: "muted", style: "white-space: pre-wrap" }, o.alsoFills.map(labelSpec).join("\n"))));
+  const hits = searchSettings(lex.settings(), lex.orthography, q);
+  const others = SEARCH_AREAS.map(([area, title]) => {
+    const found = hits.filter((x) => x.area === area);
+    if (!found.length) return null;
+    return [
+      h("h3", {}, `${title} (${found.length})`),
+      h("ul", { class: "list search-words" }, found.slice(0, LIMIT).map((x) => h("li", { onclick: () => openFound(x) },
+        h("strong", {}, x.name),
+        h("span", { class: "muted small" }, x.matches.slice(0, 3).join(" · "), x.matches.length > 3 ? " …" : ""))),
+        found.length > LIMIT ? h("li", { class: "empty" }, `and ${found.length - LIMIT} more: type more to narrow it down`) : null),
+    ];
+  });
+  const forms = exact.length + more.length;
+  if (!words.length && !forms && !hits.length) return fill(out, h("p", { class: "muted" }, `Nothing found for “${q}”.`));
   fill(out,
-    h("h3", {}, `Lexemes (${words.length})`),
-    words.length
-      ? h("ul", { class: "list search-words" }, words.slice(0, LIMIT).map((w) => h("li", { onclick: () => goToWord(w.id) },
-          h("span", {}, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null),
-          h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))),
-          words.length > LIMIT ? h("li", { class: "empty" }, `and ${words.length - LIMIT} more: type more to narrow it down`) : null)
-      : h("p", { class: "muted" }, "No stem or gloss contains it."),
-    h("h3", {}, `Forms (${exact.length + more.length}${more.length >= LIMIT ? "+" : ""})`),
-    exact.length + more.length
-      ? h("table", {},
-          h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Cell"), h("th", {}, "Also fills (merged)"))),
-          h("tbody", {}, formRows(exact), formRows(more)))
-      : h("p", { class: "muted" }, `No form is or starts with “${q}”.`));
+    words.length ? [
+      h("h3", {}, `Lexemes (${words.length})`),
+      h("ul", { class: "list search-words" }, words.slice(0, LIMIT).map(({ word: w, match }) => h("li", { onclick: () => openFoundWord(w.id) },
+        h("span", {}, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null,
+          match ? h("span", { class: "muted small" }, ` — ${match}`) : null),
+        h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))),
+        words.length > LIMIT ? h("li", { class: "empty" }, `and ${words.length - LIMIT} more: type more to narrow it down`) : null),
+    ] : null,
+    forms ? [
+      h("h3", {}, `Forms (${forms}${more.length >= LIMIT ? "+" : ""})`),
+      h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Categories"), h("th", {}, "Also fills (merged)"))),
+        h("tbody", {}, formRows(exact), formRows(more))),
+    ] : null,
+    others);
 }
 
 // ---- collisions ------------------------------------------------------------
@@ -1172,11 +1235,12 @@ function renderCollisions() {
       const box = h("details", { class: "group", ontoggle: () => {
         if (!box.open || body.firstChild) return;
         fill(body, h("table", {},
-          h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Cell"))),
+          h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Categories"))),
           h("tbody", {}, g.collisions.flatMap((c) => c.occurrences.map((o, i) => h("tr", {},
-            i === 0 ? h("td", { class: "form", ...tip([o.surface]) }, o.surface) : h("td"),
+            // One cell for the form, spanning every lexeme and cell that has it.
+            i === 0 ? h("td", { class: "form shared", rowSpan: c.occurrences.length, ...tip([o.surface]) }, o.surface) : null,
             h("td", {}, wordLink(o.wordId, o.word)),
-            h("td", { class: "mono" }, o.cell)))))));
+            h("td", {}, labelSpec(o.cell))))))));
       } },
         h("summary", {}, h("strong", {}, g.words.join(" ↔ ")), h("span", { class: "muted" }, ` — ${plural(g.collisions.length, "form")}`)),
         body);
@@ -1212,7 +1276,7 @@ function showSpellingProblems(out, found) {
         h("tbody", {}, forms.map((f) => h("tr", {},
           h("td", { class: "form misspelled", ...tip([f.surface], f.problems.map((p) => p.message)) }, f.surface),
           h("td", {}, wordLink(f.wordId, f.word)),
-          h("td", { class: "mono" }, f.cell)))))))));
+          h("td", {}, labelSpec(f.cell))))))))));
 }
 
 // ---- history and undo ----------------------------------------------------------
@@ -1327,7 +1391,7 @@ function renderStats() {
     pos: $("#stats-pos").value || undefined,
     top: Number.isInteger(top) && top > 0 ? top : undefined,
   });
-  runJob(out, job, "Working out the statistics", (s) => { out.textContent = formatStatistics(s); });
+  runJob(out, job, "Working out the statistics", (s) => { out.textContent = formatStatistics(s, { labels: true }); });
 }
 
 // ---- language info ---------------------------------------------------------
@@ -1335,7 +1399,7 @@ function renderStats() {
 function renderInfo() {
   const lex = state.lex;
   const data = lex.settings();
-  const spec = (s) => (typeof s === "string" ? s : JSON.stringify(s));
+  const spec = (s) => (typeof s === "string" ? s : Object.entries(s).map(([f, v]) => `${f}=${[].concat(v).join(",")}`).join("|"));
   const parts = [];
   const features = Object.entries(data.features ?? {});
   if (features.length) {
@@ -1343,7 +1407,7 @@ function renderInfo() {
       h("thead", {}, h("tr", {}, h("th", {}, "Feature"), h("th", {}, "Values"), h("th", {}, "Only when"))),
       h("tbody", {}, features.map(([name, f]) => h("tr", {},
         h("td", { class: "mono" }, name), h("td", {}, f.values.join(" · ")),
-        h("td", { class: "mono muted" }, f.applies_when ? spec(f.applies_when) : ""))))));
+        h("td", { class: "muted" }, f.applies_when ? labelSpec(spec(f.applies_when)) : ""))))));
   }
   const paradigms = Object.entries(data.paradigms ?? {});
   if (paradigms.length) {
@@ -1353,17 +1417,17 @@ function renderInfo() {
   }
   const merges = formatMerges(data.merge);
   if (merges.length) parts.push(h("h3", {}, "Language-wide merges"), h("p", { class: "mono" }, merges.join("   ")));
-  parts.push(h("h3", {}, "Patterns"), lex.patternNames.length ? h("table", {},
-    h("thead", {}, h("tr", {}, ["Inflection class", "Part of speech", "Style", "Based on", "Forms", "Lexemes", "Description"].map((t) => h("th", {}, t)))),
+  parts.push(h("h3", {}, "Inflection classes"), lex.patternNames.length ? h("table", {},
+    h("thead", {}, h("tr", {}, ["Inflection class", "Part of speech", "Based on", "Forms", "Lexemes", "Description"].map((t) => h("th", {}, t)))),
     h("tbody", {}, lex.patternNames.map((n) => {
       const p = lex.getPattern(n);
       const def = data.patterns[n];
       return h("tr", {},
-        h("td", { class: "mono" }, n), h("td", {}, p.pos ?? "any"), h("td", {}, p.kind),
+        h("td", { class: "mono" }, n), h("td", {}, p.pos ?? "any"),
         h("td", { class: "mono" }, def.extends ?? ""), h("td", {}, p.cells.length),
         h("td", {}, lex.patternUsage(n).words),
         h("td", { class: "muted" }, def.description ?? ""));
-    }))) : h("p", { class: "muted" }, "No patterns. Patterns are defined in the JSON file itself (see the README)."));
+    }))) : h("p", { class: "muted" }, "No inflection classes yet."));
   const details = h("div", { class: "details" });
   fileManager.renderDetails(details);
   fill($("#info-output"), h("h2", {}, "Overview"), details, ...parts);

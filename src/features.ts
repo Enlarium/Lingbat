@@ -161,6 +161,61 @@ export class FeatureSpace {
   }
 }
 
+// ---- labels for people -----------------------------------------------------
+
+/** A feature or value name as shown: names can't hold spaces, so "_" stands for one. */
+export const labelName = (name: string): string => name.replace(/(?<=[^_])_(?=[^_])/g, " ");
+
+/**
+ * A cell key or spec as shown: "number=sg|case=gen,dat" -> "number sg, case gen or dat".
+ * A whole-form class's cell ("form=past", or a bare "past") is just the form's name.
+ */
+export function labelSpec(spec: string): string {
+  const whole = /^(?:form=)?([^=|]*)$/.exec(spec);
+  if (whole) return labelName(whole[1]!);
+  return spec.split("|").map((part) => {
+    const eq = part.indexOf("=");
+    return `${labelName(part.slice(0, eq))} ${part.slice(eq + 1).split(",").map(labelName).join(" or ")}`;
+  }).join(", ");
+}
+
+// ---- kinds of form ----------------------------------------------------------
+
+export interface CellGroup<C> {
+  /** The feature that decides the kind, and its values in this group; null: one group of every cell. */
+  by: { feature: string; values: string[] } | null;
+  cells: C[];
+}
+
+/**
+ * Split a paradigm's cells into kinds of form, for showing as separate tables: when
+ * the values of one feature decide which other features apply (a verb's mood deciding
+ * whether there is a person), values with the same features share a group. That feature
+ * is the first one, always applying itself, that another's applies_when names. Groups
+ * and their cells stay in paradigm order.
+ */
+export function groupCells<C extends { values: Readonly<Values> }>(
+  space: FeatureSpace, order: readonly string[], cells: readonly C[],
+): CellGroup<C>[] {
+  const dependsOn = (f: string, on: string) => space.get(f).appliesWhen.has(on);
+  const feature = order.find((f) => !space.get(f).appliesWhen.size && order.some((g) => dependsOn(g, f)));
+  if (feature !== undefined) {
+    const dependents = order.filter((g) => dependsOn(g, feature));
+    const groups = new Map<string, CellGroup<C>>();
+    for (const value of space.get(feature).values) {
+      const mine = cells.filter((c) => c.values[feature] === value);
+      if (!mine.length) continue;
+      const kind = dependents.filter((g) => mine.some((c) => c.values[g] !== undefined)).join("|");
+      const group = groups.get(kind) ?? { by: { feature, values: [] }, cells: [] };
+      group.by!.values.push(value);
+      group.cells.push(...mine);
+      groups.set(kind, group);
+    }
+    if (groups.size > 1) return [...groups.values()];
+  }
+  return [{ by: null, cells: [...cells] }];
+}
+
 // ---- merges ----------------------------------------------------------------
 
 export type MergeLevel = "language" | "pattern" | "word";

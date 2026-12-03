@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CollisionError, DictionaryError, Lexicon, grammar, parseAlphabet, pythonRegexToJs, pythonReplacementToJs, statistics, statisticsStepwise, summarizeCollisions,
+  CollisionError, DictionaryError, Lexicon, grammar, parseAlphabet, pythonRegexToJs, pythonReplacementToJs, statistics, statisticsStepwise, summarizeCollisions, searchSettings, groupCells, labelSpec, formatStatistics,
   type DictionaryFile,
 } from "../src/index.ts";
 import { loadDictionary, saveDictionary, withDictionary } from "../src/node/store.ts";
@@ -1053,4 +1053,54 @@ test("statistics a little at a time: the same result, stopped when the language 
   stale.step(0);
   lex.removeWord(lex.words[0]!.id);
   assert.throws(() => stale.finish(), /changed/);
+});
+
+// ---- search and kinds of form -------------------------------------------------
+
+test("search covers classes, features, letters, spelling and the language itself", () => {
+  const lex = new Lexicon(spanish());
+  const find = (q: string) => searchSettings(lex.settings(), lex.orthography, q).map((h) => `${h.area} ${h.name}`);
+  assert.ok(find("ESPAÑOL").includes("language Español (sample)"));
+  assert.ok(find("front vowel").includes("letterClass front vowel"));
+  assert.ok(find("before e and i").some((h) => h.startsWith("rule ⟨z⟩")));
+  assert.ok(find("tʃ").includes("letter ch"));
+  assert.ok(find("participle_g").includes("feature participle_gender"));
+  assert.ok(find("subj_impf").includes("feature tense_mood"));
+  assert.ok(find("adjectiv").includes("pos adjective"));
+  assert.ok(find("second conjugation").includes("class verb -er"));
+  assert.ok(find("ábamos").includes("class verb -ar"));
+  assert.deepEqual(find("qqqq"), []);
+  assert.deepEqual(find("  "), []);
+});
+
+test("search finds lexemes by note as well as stem and gloss", () => {
+  const lex = new Lexicon(spanish());
+  assert.deepEqual(lex.searchWords("feminine although").map((r) => [r.word.stem, r.match?.split(":")[0]]), [["mano", "note"]]);
+  assert.deepEqual(lex.searchWords("house").map((r) => [r.word.stem, r.match]), [["casa", undefined]]);
+});
+
+test("forms are grouped into kinds when one feature decides which others apply", () => {
+  const lex = new Lexicon(spanish());
+  const groupsOf = (stem: string) => {
+    const w = lex.find(stem)[0]!;
+    const p = lex.getPattern(w.pattern)!;
+    const cells = lex.paradigm(w.id);
+    const groups = groupCells(p.space, p.order, cells);
+    assert.equal(groups.reduce((n, g) => n + g.cells.length, 0), cells.length);
+    return groups.map((g) => g.by?.values.join(",") ?? null);
+  };
+  assert.deepEqual(groupsOf("habl"), ["inf,ger", "part", "pres,pret,impf,fut,cond,subj,subj_impf"]);
+  assert.deepEqual(groupsOf("casa"), [null]);
+});
+
+test("categories are labelled for people on the page, and left as typed elsewhere", () => {
+  assert.equal(labelSpec("number=sg|case=gen,dat"), "number sg, case gen or dat");
+  assert.equal(labelSpec("tense_mood=subj_impf|person=1"), "tense mood subj impf, person 1");
+  assert.equal(labelSpec("form=past"), "past");
+  assert.equal(labelSpec("past_participle"), "past participle");
+  for (const lex of [new Lexicon(spanish()), new Lexicon(read("language.json"))]) {
+    const stats = statistics(lex, { source: "forms" });
+    assert.doesNotMatch(formatStatistics(stats, { labels: true }).split("=== Lexicon structure ===")[1]!, /\w=\w|\w_\w.*→/);
+    assert.equal(formatStatistics(stats), formatStatistics(stats, { labels: false }));
+  }
 });

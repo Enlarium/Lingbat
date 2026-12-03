@@ -44,6 +44,6 @@ export function createCheckRunner(onProgress) {
 /** "Checking 1,200 of 4,000 lexemes…" */
 export function progressText(check, plural) {
   const { done, total } = check.progress;
-  if (!total) return "Getting the forms ready…";
+  if (!total) return "Loading forms…";
   return `Checking ${done.toLocaleString()} of ${plural(total, "lexeme")}…`;
 }

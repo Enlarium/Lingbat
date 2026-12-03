@@ -26,7 +26,7 @@ node src/node/cli.ts examples/spanish.json forms pens --filter "tense_mood=pres"
 node src/node/cli.ts language/language.json alphabet linguistics.md --stress latin
 node src/node/cli.ts language/language.json forms tel --filter "case=nom" --ipa
 node src/node/cli.ts language/language.json export language.zip   # for File › Import in the page
-npm test                         # 41 tests
+npm test                         # 45 tests
 npm run build                    # emits dist/ (JS + .d.ts)
 ```
 
@@ -73,7 +73,9 @@ The menu, in order:
   **Edit** turns the same page into the editor. Non-standard forms are set by
   clicking a form in its table, and stems have one field each.
 
-The header has a search box for lexemes and forms, plus **Save**, **Undo** and
+The header has a search box for the whole language (lexemes, forms, letters,
+spelling rules, parts of speech, features and classes; a result opens where it is
+edited), plus **Save**, **Undo** and
 **History**.
 
 - **Open** lists the languages in this browser: open or delete them, and see when
@@ -120,7 +122,9 @@ the rows, the rest across the columns) or a list, filtered by any feature. It
 adds and edits words with a live preview that marks forms identical to other
 words' forms, looks up forms, lists collisions, and shows the statistics and
 the language's features, paradigms and patterns. In the table, a merged form is
-one cell spanning the cells it fills. Hovering over a form shows its IPA
+one cell spanning the cells it fills. When one feature's value decides which
+other features apply (a verb's tense and mood), each kind of form (finite;
+participles; infinitive and gerund) has its own table. Hovering over a form shows its IPA
 pronunciation (when the dictionary has an alphabet; see below) and its cell. The page calls overrides "non-standard
 forms"; they, merges and stems use the same syntax as the CLI options.
 
