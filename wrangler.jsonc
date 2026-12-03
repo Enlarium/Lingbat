@@ -1,0 +1,7 @@
+// Cloudflare Workers configuration: serves the static site built by `npm run site`.
+// Build command: npm run site · Deploy: npx wrangler deploy · Previews: npx wrangler versions upload
+{
+  "name": "lingbat",                     // must match the Worker's name in the Cloudflare dashboard
+  "compatibility_date": "2026-12-03",
+  "assets": { "directory": "./site" }
+}

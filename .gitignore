@@ -6,6 +6,7 @@
 !package.json
 !package-lock.json
 !tsconfig.json
+!wrangler.jsonc
 !src/
 !src/*.ts
 !src/node/
