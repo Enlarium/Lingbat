@@ -24,15 +24,21 @@ export function createSpellingEditor(ui) {
   let box = null;
 
   function load() {
-    const o = lex().toJSON().orthography ?? {};
+    const o = lex().settings().orthography ?? {};
     ed.draft = { letter_classes: structuredClone(o.letter_classes ?? {}), spelling_rules: structuredClone(o.spelling_rules ?? []) };
     ed.original = JSON.stringify(ed.draft);
   }
 
   /** The orthography with the draft's classes and rules, or an error. */
+  /** The orthography with the draft rules: the language's own when unchanged, else one per draft (it remembers its checks). */
+  let last = { key: "", orth: null };
   function candidate() {
-    const o = lex().toJSON().orthography ?? {};
-    return new Orthography({ ...o, letter_classes: ed.draft.letter_classes, spelling_rules: ed.draft.spelling_rules });
+    if (!isDirty()) return lex().orthography;
+    const o = lex().settings().orthography ?? {};
+    const def = { ...o, letter_classes: ed.draft.letter_classes, spelling_rules: ed.draft.spelling_rules };
+    const key = JSON.stringify(def);
+    if (last.key !== key) last = { key, orth: new Orthography(def) };
+    return last.orth;
   }
 
   const classNames = () => [...BUILT_IN_CLASSES, ...Object.keys(ed.draft.letter_classes)];
@@ -214,25 +220,47 @@ export function createSpellingEditor(ui) {
       const extra = td.querySelector(".muted");
       fill(td, members.length > 24 ? `${members.slice(0, 24).join(" ")} … (${members.length})` : members.join(" ") || h("span", { class: "muted" }, "none"), extra);
     }
-    // How many forms break each rule.
-    const counts = new Array(orth.spelling.size).fill(0);
-    for (const w of lex().words) {
-      for (const c of lex().paradigm(w.id)) {
-        if (c.merged) continue;
-        for (const f of c.forms) for (const p of orth.check(f)) if (typeof p.rule === "number") counts[p.rule]++;
-      }
-    }
+    countRules(orth);
     const texts = orth.spelling.descriptions;
+    for (const input of box.querySelectorAll("input.message")) input.placeholder = `⟨…⟩ ${texts[Number(input.dataset.rule)] ?? ""}`;
+  }
+
+  // ---- how many forms break each rule: counted in the background, a little at a time ----
+
+  let counting = null; // { orth, revision, job, timer }
+
+  function countRules(orth) {
+    if (counting && counting.orth === orth && counting.revision === lex().revision) return drawCounts();
+    clearTimeout(counting?.timer);
+    const job = lex().spellingProblemsStepwise(orth);
+    const mine = { orth, revision: lex().revision, job, timer: 0 };
+    counting = mine;
+    const tick = () => {
+      if (counting !== mine) return;
+      const done = job.step(12);
+      drawCounts();
+      if (!done) mine.timer = setTimeout(tick, 0);
+    };
+    tick();
+  }
+
+  function drawCounts() {
+    if (!box || !counting) return;
+    const { job, orth } = counting;
+    const counts = new Array(orth.spelling.size).fill(0);
+    for (const f of job.found) for (const p of f.problems) if (typeof p.rule === "number") counts[p.rule]++;
+    const pct = job.progress.total ? Math.floor((100 * job.progress.done) / job.progress.total) : 0;
     for (const td of box.querySelectorAll("td.count")) {
       const n = counts[Number(td.dataset.rule)] ?? 0;
-      fill(td, n ? h("span", { class: "tag bad" }, plural(n, "form")) : h("span", { class: "muted" }, "none"));
+      if (!job.done) fill(td, n ? h("span", { class: "tag bad" }, `${plural(n, "form")} so far`) : h("span", { class: "muted" }, `checking… ${pct}%`));
+      else if (job.error) fill(td, h("span", { class: "muted" }, "?"));
+      else fill(td, n ? h("span", { class: "tag bad" }, plural(n, "form")) : h("span", { class: "muted" }, "none"));
     }
-    for (const input of box.querySelectorAll("input.message")) input.placeholder = `⟨…⟩ ${texts[Number(input.dataset.rule)] ?? ""}`;
   }
 
   function saveDraft() {
     try {
-      const o = lex().toJSON().orthography ?? {};
+      const o = lex().settings().orthography ?? {};
       lex().setOrthography({ ...o, letter_classes: ed.draft.letter_classes, spelling_rules: ed.draft.spelling_rules });
     } catch (e) {
       return fill(box.querySelector("#spelling-problems"), h("div", { class: "msg error" }, errorText(e)));

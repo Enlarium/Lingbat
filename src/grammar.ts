@@ -6,12 +6,12 @@
 // `new Lexicon(file)` or apply it with `Lexicon.replaceGrammar(file)`, which do.
 // Browser-safe: no Node imports.
 
+import { copy } from "./copy.ts";
 import {
   DictionaryError, type DictionaryFile, type MergeCondition, type MergeSpec, type MergeTarget, type SlotDef, type SpecInput,
 } from "./types.ts";
 
 type File = DictionaryFile;
-const clone = <T>(x: T): T => structuredClone(x);
 const RESERVED = /[=|,.*\s]/;
 
 function checkName(kind: string, name: string): void {
@@ -121,7 +121,7 @@ function rewriteKeys(file: File, before: File, feature: string, fn: (value: stri
       if (!parts || val === undefined) { out[key] = v; continue; }
       for (const nv of fn(val)) {
         const k = joinKey(new Map(parts).set(feature, nv), features);
-        if (!(k in out)) out[k] = clone(v);
+        if (!(k in out)) out[k] = copy(v);
       }
     }
     return out;
@@ -226,7 +226,7 @@ function eachIntrinsic(file: File, fn: (values: Record<string, string>) => void)
  */
 export function addValue(file: File, feature: string, value: string, copyFrom?: string): File {
   checkName("value", value);
-  const out = clone(file);
+  const out = copy(file);
   const def = featureDef(out, feature);
   if (def.values.includes(value)) throw new DictionaryError(`"${feature}" already has the value "${value}"`);
   const source = copyFrom ?? def.values[0]!;
@@ -238,7 +238,7 @@ export function addValue(file: File, feature: string, value: string, copyFrom?: 
 
 export function renameValue(file: File, feature: string, from: string, to: string): File {
   checkName("value", to);
-  const out = clone(file);
+  const out = copy(file);
   const def = featureDef(out, feature);
   const i = def.values.indexOf(from);
   if (i < 0) throw new DictionaryError(`"${feature}" has no value "${from}"`);
@@ -260,7 +260,7 @@ export function renameValue(file: File, feature: string, from: string, to: strin
 
 /** Remove a value: its endings, merges and non-standard forms go with it. */
 export function removeValue(file: File, feature: string, value: string): File {
-  const out = clone(file);
+  const out = copy(file);
   const def = featureDef(out, feature);
   if (!def.values.includes(value)) throw new DictionaryError(`"${feature}" has no value "${value}"`);
   if (def.values.length === 1) throw new DictionaryError(`"${value}" is the only value of "${feature}"`);
@@ -285,7 +285,7 @@ export function removeValue(file: File, feature: string, value: string): File {
 
 export function addFeature(file: File, name: string, values: string[]): File {
   checkName("feature", name);
-  const out = clone(file);
+  const out = copy(file);
   out.features ??= {};
   if (out.features[name]) throw new DictionaryError(`feature "${name}" already exists`);
   if (!values.length) throw new DictionaryError(`feature "${name}" needs at least one value`);
@@ -296,7 +296,7 @@ export function addFeature(file: File, name: string, values: string[]): File {
 
 /** Only possible when no part of speech uses the feature. */
 export function removeFeature(file: File, name: string): File {
-  const out = clone(file);
+  const out = copy(file);
   featureDef(out, name);
   const users = Object.entries(out.paradigms ?? {}).filter(([p, order]) => order.includes(name) || (out.intrinsic?.[p] ?? []).includes(name)).map(([p]) => p);
   if (users.length) throw new DictionaryError(`feature "${name}" is used by ${users.join(", ")}`);
@@ -306,7 +306,7 @@ export function removeFeature(file: File, name: string): File {
 
 export function renameFeature(file: File, from: string, to: string): File {
   checkName("feature", to);
-  const out = clone(file);
+  const out = copy(file);
   featureDef(out, from);
   if (from === to) return out;
   if (out.features![to]) throw new DictionaryError(`feature "${to}" already exists`);
@@ -346,7 +346,7 @@ export function renameFeature(file: File, from: string, to: string): File {
 }
 
 export function setAppliesWhen(file: File, feature: string, spec: SpecInput | undefined): File {
-  const out = clone(file);
+  const out = copy(file);
   const def = featureDef(out, feature);
   if (spec === undefined || spec === "") delete def.applies_when;
   else def.applies_when = spec;
@@ -359,7 +359,7 @@ const posPatterns = (file: File, pos: string) => Object.keys(file.patterns).filt
 
 export function addPartOfSpeech(file: File, pos: string, features: string[] = []): File {
   checkName("part of speech", pos);
-  const out = clone(file);
+  const out = copy(file);
   out.paradigms ??= {};
   if (out.paradigms[pos]) throw new DictionaryError(`part of speech "${pos}" already exists`);
   features.forEach((f) => featureDef(out, f));
@@ -369,7 +369,7 @@ export function addPartOfSpeech(file: File, pos: string, features: string[] = []
 
 export function renamePartOfSpeech(file: File, from: string, to: string): File {
   checkName("part of speech", to);
-  const out = clone(file);
+  const out = copy(file);
   if (!out.paradigms?.[from]) throw new DictionaryError(`no part of speech "${from}"`);
   if (from === to) return out;
   if (out.paradigms[to]) throw new DictionaryError(`part of speech "${to}" already exists`);
@@ -382,7 +382,7 @@ export function renamePartOfSpeech(file: File, from: string, to: string): File {
 
 /** Only possible when no class or word uses the part of speech. */
 export function removePartOfSpeech(file: File, pos: string): File {
-  const out = clone(file);
+  const out = copy(file);
   if (!out.paradigms?.[pos]) throw new DictionaryError(`no part of speech "${pos}"`);
   const classes = posPatterns(out, pos);
   const words = out.words.filter((w) => w.pos === pos).length;
@@ -399,7 +399,7 @@ export function removePartOfSpeech(file: File, pos: string): File {
  * ready to fill in.
  */
 export function addParadigmFeature(file: File, pos: string, feature: string, index?: number): File {
-  const out = clone(file);
+  const out = copy(file);
   const order = out.paradigms?.[pos];
   if (!order) throw new DictionaryError(`no part of speech "${pos}"`);
   const def = featureDef(out, feature);
@@ -422,7 +422,7 @@ export function addParadigmFeature(file: File, pos: string, feature: string, ind
  * are dropped for that part of speech.
  */
 export function removeParadigmFeature(file: File, pos: string, feature: string): File {
-  const out = clone(file);
+  const out = copy(file);
   const order = out.paradigms?.[pos];
   if (!order?.includes(feature)) throw new DictionaryError(`"${pos}" has no feature "${feature}"`);
   out.paradigms![pos] = order.filter((f) => f !== feature);
@@ -466,7 +466,7 @@ export function removeParadigmFeature(file: File, pos: string, feature: string):
 }
 
 export function moveParadigmFeature(file: File, pos: string, feature: string, index: number): File {
-  const out = clone(file);
+  const out = copy(file);
   const order = out.paradigms?.[pos];
   if (!order?.includes(feature)) throw new DictionaryError(`"${pos}" has no feature "${feature}"`);
   const rest = order.filter((f) => f !== feature);
@@ -498,8 +498,8 @@ export function setFeatureRole(file: File, pos: string, feature: string, role: F
   if (!file.paradigms?.[pos]) throw new DictionaryError(`no part of speech "${pos}"`);
   featureDef(file, feature);
   const now = featureRole(file, pos, feature);
-  if (now === role) return clone(file);
-  let out = now === "inflected" ? removeParadigmFeature(file, pos, feature) : clone(file);
+  if (now === role) return copy(file);
+  let out = now === "inflected" ? removeParadigmFeature(file, pos, feature) : copy(file);
   if (now === "intrinsic") {
     out.intrinsic![pos] = out.intrinsic![pos]!.filter((f) => f !== feature);
     if (!out.intrinsic![pos]!.length) delete out.intrinsic![pos];

@@ -1,7 +1,7 @@
 // Web interface. Everything runs here with the library itself; the server only loads and saves the file.
 
 import {
-  Lexicon, DictionaryError, CollisionError, grammar, statistics, Orthography, BUILT_IN_CLASSES, parseAlphabet,
+  Lexicon, DictionaryError, CollisionError, grammar, statisticsStepwise, Orthography, BUILT_IN_CLASSES, parseAlphabet,
   packLanguage, unpackLanguage, slug, undoTarget, readChain, versionText, describeChanges, formatStatistics, groupCollisions,
   formatMerges,
 } from "./lib/index.js";
@@ -75,7 +75,8 @@ const errorText = (e) => (e instanceof Error ? e.message : String(e));
 
 // ---- loading and saving ----------------------------------------------------
 
-async function load() {
+/** Show the open language. `checked`: its Lexicon, when it has just been checked (an import), so it isn't read again. */
+async function load(checked) {
   hideBanner();
   const rec = state.langId ? await storage.get(state.langId) : null;
   if (!rec) {
@@ -94,7 +95,7 @@ async function load() {
   }
   try {
     // A kept language was checked when it was kept: open it at once and work out its forms meanwhile.
-    state.lex = Lexicon.fromJSON(rec.text, { deferForms: true });
+    state.lex = checked ?? Lexicon.fromJSON(rec.text, { deferForms: true });
   } catch (e) {
     state.lex = null;
     showBanner(`Can't open ${rec.name}: ${errorText(e)}`, [["Choose another", () => showTab("open")]]);
@@ -109,7 +110,8 @@ async function load() {
   $("#history-btn").disabled = false;
   document.title = `${rec.name} · Lingbat`;
   const data = { name: rec.name };
-  if (state.lex.loadedVersion === 1) {
+  // (A language just checked was kept in the current format, whatever it was read from.)
+  if (!checked && state.lex.loadedVersion === 1) {
     showBanner(`${data.name} is in the Python version's format. It will be rewritten in format 2 on the first change, after which the Python script can no longer read it.`);
     $("#banner").style.background = "var(--warn-soft)";
     $("#banner").style.color = "var(--warn)";
@@ -135,7 +137,10 @@ async function load() {
  */
 function workOnForms() {
   const lex = state.lex;
-  if (!lex || !lex.pendingForms) return;
+  if (!lex || !lex.pendingForms) {
+    $("#forms-progress").hidden = true; // (it may still show the previous language's)
+    return;
+  }
   const total = lex.pendingForms;
   const step = () => {
     if (state.lex !== lex) return; // another language was opened
@@ -160,7 +165,44 @@ function workOnForms() {
 
 /** Forms finished: redraw what showed a "still working" note. */
 function formsReady() {
-  if (state.tab === "words") renderWordDetail();
+  if (["words", "collisions", "stats", "search"].includes(state.tab)) renderTab();
+  if ($("#filter-identical").checked || $("#filter-spelling").checked) renderWordList();
+}
+
+/**
+ * While the open language's forms are still being worked out (see workOnForms), show
+ * that in `box` instead of waiting for them; formsReady() redraws the page. True if so.
+ */
+function waitingForForms(box) {
+  const lex = state.lex;
+  if (!lex?.pendingForms) return false;
+  const pct = Math.floor(100 * (1 - lex.pendingForms / Math.max(lex.wordCount, 1)));
+  fill(box, h("p", { class: "muted" }, `Working out the forms of every lexeme first… ${pct}%`));
+  return true;
+}
+
+/**
+ * Run a stepwise job (see the library's Stepwise) for the page in `box`: progress meanwhile,
+ * then done(result). Starting another job for the same box drops this one.
+ */
+const jobs = new Map();
+function runJob(box, job, label, done, tag = "p") {
+  const mine = {};
+  const lex = state.lex;
+  jobs.set(box, mine);
+  const tick = () => {
+    if (jobs.get(box) !== mine || state.lex !== lex) return; // replaced, or another language was opened
+    if (!job.step(12)) {
+      const { done: n, total } = job.progress;
+      fill(box, h(tag, { class: tag === "li" ? "empty" : "muted" }, total ? `${label}… ${Math.floor((100 * n) / total)}%` : `${label}…`));
+      setTimeout(tick, 0);
+      return;
+    }
+    jobs.delete(box);
+    if (job.error) fill(box, h(tag === "li" ? "li" : "div", { class: "msg error" }, errorText(job.error)));
+    else done(job.result);
+  };
+  tick();
 }
 
 let saving = Promise.resolve();
@@ -499,8 +541,8 @@ function filteredWords() {
   const pos = $("#filter-pos").value;
   const cls = $("#filter-class").value;
   const nonstandard = $("#filter-nonstandard").checked;
-  const identical = $("#filter-identical").checked && new Set(lex.findCollisions().flatMap((c) => c.occurrences.map((o) => o.wordId)));
-  const misspelled = $("#filter-spelling").checked && new Set(lex.spellingProblems().map((p) => p.wordId));
+  const identical = $("#filter-identical").checked && lex.collidingWordIds();
+  const misspelled = $("#filter-spelling").checked && spelled.ids; // (see renderWordList)
   const active = [pos, cls, nonstandard, identical, misspelled].filter(Boolean).length;
   $("#word-advanced summary").textContent = active ? `Advanced filters (${active})` : "Advanced filters";
   return lex.words.filter((w) =>
@@ -512,10 +554,37 @@ function filteredWords() {
     (!misspelled || misspelled.has(w.id)));
 }
 
+/** Lexemes with spelling problems, for the filter: as of one revision of one language. */
+let spelled = { lex: null, revision: -1, ids: new Set() };
+let spelling = { lex: null, revision: -1 }; // the check running for the list, if jobs has one
+const upToDate = (x, lex) => x.lex === lex && x.revision === lex.revision;
+
+/** Check every form's spelling a little at a time, showing progress in the list; then draw the list. */
+function checkSpellingForFilter(lex, ul) {
+  if (jobs.has(ul) && upToDate(spelling, lex)) return;
+  const run = { lex, revision: lex.revision };
+  spelling = run;
+  runJob(ul, lex.spellingProblemsStepwise(), "Checking the spelling of every form", (found) => {
+    spelled = { ...run, ids: new Set(found.map((p) => p.wordId)) };
+    renderWordList();
+  }, "li");
+}
+
 function renderWordList() {
   const ul = $("#word-list");
   const lex = state.lex;
+  const waits = lex && ((lex.pendingForms && $("#filter-identical").checked) || ($("#filter-spelling").checked && !upToDate(spelled, lex)));
+  if (!waits) jobs.delete(ul);
+  if (!lex || waits) {
+    listRows = []; // (so scrolling doesn't draw an old list over the message)
+    ul.classList.remove("virtual");
+  }
   if (!lex) return fill(ul);
+  if (lex.pendingForms && $("#filter-identical").checked) {
+    jobs.delete(ul);
+    return fill(ul, h("li", { class: "empty" }, "Working out the forms of every lexeme first…"));
+  }
+  if (waits) return checkSpellingForFilter(lex, ul);
   const words = sortWords(filteredWords(), $("#word-sort").value);
   if (!words.length) {
     return fill(ul, h("li", { class: "empty" }, lex.wordCount ? "No matching lexemes" : "No lexemes yet. Use “New lexeme”."));
@@ -566,7 +635,7 @@ function fillFilterChoices() {
   const clsSel = $("#filter-class");
   const keepPos = posSel.value;
   const keepCls = clsSel.value;
-  const poses = Object.keys(lex.toJSON().paradigms ?? {});
+  const poses = Object.keys(lex.settings().paradigms ?? {});
   fill(posSel, h("option", { value: "" }, "any"), poses.map((p) => h("option", { value: p }, p)));
   posSel.value = poses.includes(keepPos) ? keepPos : "";
   const classes = lex.patternNames.filter((n) => !posSel.value || lex.getPattern(n).pos === posSel.value);
@@ -677,7 +746,7 @@ function fillPosLists() {
   const lex = state.lex;
   const pos = new Set();
   if (lex) {
-    const data = lex.toJSON();
+    const data = lex.settings();
     Object.keys(data.paradigms ?? {}).forEach((p) => pos.add(p));
     lex.patternNames.forEach((n) => { const p = lex.getPattern(n).pos; if (p) pos.add(p); });
     lex.words.forEach((w) => pos.add(w.pos));
@@ -1056,25 +1125,15 @@ $("#search").addEventListener("keydown", (ev) => {
 function renderSearch() {
   const out = $("#search-result");
   const lex = state.lex;
+  if (waitingForForms(out)) return;
   const q = $("#search").value.trim();
   if (!q) return fill(out);
   const k = lex.key(q);
   const words = lex.words.filter((w) => [w.stem, w.gloss ?? ""].some((x) => lex.key(x).includes(k)));
   const exact = lex.lookup(q);
-  const more = [];
   const LIMIT = 200;
-  outer: for (const w of lex.words) {
-    const cells = lex.paradigm(w.id);
-    for (const c of cells) {
-      if (c.merged) continue;
-      for (const f of c.forms) {
-        const fk = lex.key(f);
-        if (fk === k || !fk.startsWith(k)) continue;
-        more.push({ wordId: w.id, word: w.label, cell: c.key, surface: f, alsoFills: cells.filter((x) => x.merged && x.canonical === c.key).map((x) => x.key) });
-        if (more.length >= LIMIT) break outer;
-      }
-    }
-  }
+  // Longer forms starting with it, from the index's sorted keys (no need to go through every lexeme).
+  const more = lex.lookupPrefix(q, LIMIT + exact.length + 1).filter((o) => lex.key(o.surface) !== k).slice(0, LIMIT);
   const formRows = (occs) => occs.map((o) => h("tr", {},
     h("td", { class: "form", ...tip([o.surface]) }, o.surface),
     h("td", {}, wordLink(o.wordId, o.word)),
@@ -1083,9 +1142,10 @@ function renderSearch() {
   fill(out,
     h("h3", {}, `Lexemes (${words.length})`),
     words.length
-      ? h("ul", { class: "list search-words" }, words.map((w) => h("li", { onclick: () => goToWord(w.id) },
+      ? h("ul", { class: "list search-words" }, words.slice(0, LIMIT).map((w) => h("li", { onclick: () => goToWord(w.id) },
           h("span", {}, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null),
-          h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))))
+          h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))),
+          words.length > LIMIT ? h("li", { class: "empty" }, `and ${words.length - LIMIT} more: type more to narrow it down`) : null)
       : h("p", { class: "muted" }, "No stem or gloss contains it."),
     h("h3", {}, `Forms (${exact.length + more.length}${more.length >= LIMIT ? "+" : ""})`),
     exact.length + more.length
@@ -1099,20 +1159,29 @@ function renderSearch() {
 
 function renderCollisions() {
   const lex = state.lex;
-  const collisions = lex.findCollisions();
   const out = $("#collision-result");
+  if (waitingForForms(out)) return;
+  const collisions = lex.findCollisions();
   if (!collisions.length) return fill(out, h("div", { class: "msg ok" }, `No collisions among ${plural(lex.words.length, "lexeme")}: no two lexemes share a form.`));
   const groups = groupCollisions(collisions);
   fill(out,
     h("p", {}, `${plural(collisions.length, "identical form")} across different lexemes, in ${plural(groups.length, "group")}. Duplicate forms within one lexeme are never counted; these are accidental look-alikes.`),
-    groups.map((g) => h("details", { class: "group" },
-      h("summary", {}, h("strong", {}, g.words.join(" ↔ ")), h("span", { class: "muted" }, ` — ${plural(g.collisions.length, "form")}`)),
-      h("div", {}, h("table", {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Cell"))),
-        h("tbody", {}, g.collisions.flatMap((c) => c.occurrences.map((o, i) => h("tr", {},
-          i === 0 ? h("td", { class: "form", ...tip([o.surface]) }, o.surface) : h("td"),
-          h("td", {}, wordLink(o.wordId, o.word)),
-          h("td", { class: "mono" }, o.cell))))))))));
+    groups.map((g) => {
+      // A group's table is made when it is opened: a large language can have thousands of groups.
+      const body = h("div");
+      const box = h("details", { class: "group", ontoggle: () => {
+        if (!box.open || body.firstChild) return;
+        fill(body, h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Cell"))),
+          h("tbody", {}, g.collisions.flatMap((c) => c.occurrences.map((o, i) => h("tr", {},
+            i === 0 ? h("td", { class: "form", ...tip([o.surface]) }, o.surface) : h("td"),
+            h("td", {}, wordLink(o.wordId, o.word)),
+            h("td", { class: "mono" }, o.cell)))))));
+      } },
+        h("summary", {}, h("strong", {}, g.words.join(" ↔ ")), h("span", { class: "muted" }, ` — ${plural(g.collisions.length, "form")}`)),
+        body);
+      return box;
+    }));
 }
 
 // ---- spelling ----------------------------------------------------------------
@@ -1125,7 +1194,11 @@ function renderSpelling() {
     return fill(out);
   }
   $(".spelling-list-head").hidden = false;
-  const found = lex.spellingProblems();
+  runJob(out, lex.spellingProblemsStepwise(), "Checking the spelling of every form", (found) => showSpellingProblems(out, found));
+}
+
+function showSpellingProblems(out, found) {
+  const lex = state.lex;
   if (!found.length) return fill(out, h("div", { class: "msg ok" }, `Every form of ${plural(lex.words.length, "lexeme")} follows the spelling rules.`));
   const byMessage = new Map();
   for (const f of found) for (const p of f.problems) byMessage.set(p.message, [...(byMessage.get(p.message) ?? []), f]);
@@ -1246,24 +1319,22 @@ for (const id of ["#stats-source", "#stats-pos", "#stats-top"]) $(id).addEventLi
 
 function renderStats() {
   const out = $("#stats-output");
+  jobs.delete(out);
+  if (waitingForForms(out)) return;
   const top = Number($("#stats-top").value);
-  try {
-    const s = statistics(state.lex, {
-      source: $("#stats-source").value,
-      pos: $("#stats-pos").value || undefined,
-      top: Number.isInteger(top) && top > 0 ? top : undefined,
-    });
-    out.textContent = formatStatistics(s);
-  } catch (e) {
-    out.textContent = errorText(e);
-  }
+  const job = statisticsStepwise(state.lex, {
+    source: $("#stats-source").value,
+    pos: $("#stats-pos").value || undefined,
+    top: Number.isInteger(top) && top > 0 ? top : undefined,
+  });
+  runJob(out, job, "Working out the statistics", (s) => { out.textContent = formatStatistics(s); });
 }
 
 // ---- language info ---------------------------------------------------------
 
 function renderInfo() {
   const lex = state.lex;
-  const data = lex.toJSON();
+  const data = lex.settings();
   const spec = (s) => (typeof s === "string" ? s : JSON.stringify(s));
   const parts = [];
   const features = Object.entries(data.features ?? {});
@@ -1307,7 +1378,7 @@ const classes = createClassEditor({
 const fileManager = createFileManager({
   state, h, fill, plural, errorText, Lexicon, parseAlphabet, packLanguage, unpackLanguage, slug, save, renderAll, setStatus,
   go: (tab) => showTab(tab),
-  openLanguage: (id, message) => openLanguage(id, message),
+  openLanguage: (id, message, checked) => openLanguage(id, message, checked),
   flush: () => saving,
   afterDownload: () => { state.downloadedRev = state.rev; updateSaveButton(); setStatus("Saved to your computer", "ok"); if (state.tab === "open") fileManager.renderOpen($("#tab-open")); },
 });
@@ -1315,7 +1386,7 @@ const fileManager = createFileManager({
 const spellingEditor = createSpellingEditor({ state, h, fill, plural, errorText, save, renderAll, Orthography, BUILT_IN_CLASSES });
 
 /** Switch to another language kept in this browser (null: none), after any pending save, if no drafts would be lost. */
-async function openLanguage(id, message) {
+async function openLanguage(id, message, checked) {
   if (id !== state.langId && !confirmLoseDrafts("Opening another language")) return;
   await saving;
   state.langId = id;
@@ -1329,7 +1400,7 @@ async function openLanguage(id, message) {
     url.searchParams.delete("lang");
   }
   history.replaceState(null, "", url);
-  await load();
+  await load(checked);
   if (state.lex) showTab(state.lex.wordCount ? "words" : "pos");
   if (message) setStatus(message, "ok");
 }

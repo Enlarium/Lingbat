@@ -1,5 +1,6 @@
 // The dictionary: words, their paradigms, and the collision index.
 
+import { copy } from "./copy.ts";
 import {
   EMPTY_MERGES, FeatureSpace, cellKey, layerMerges, parseSpec, resolveCell, specMatches, specToString,
   type MergeTable, type Spec,
@@ -7,6 +8,7 @@ import {
 import { Orthography, type SpellingProblem } from "./orthography.ts";
 import { CompiledPattern, type PatternContext } from "./patterns.ts";
 import { migratePatternV1 } from "./rules.ts";
+import { Stepwise, runAll, type Progress } from "./stepwise.ts";
 import {
   CollisionError, DictionaryError, FORMAT_VERSION,
   type Collision, type DictionaryFile, type Occurrence, type OrthographyDef, type OverrideValue, type ParadigmCell,
@@ -43,6 +45,18 @@ export interface WordView {
   def: WordDef;
 }
 
+/** A form that breaks the spelling rules. */
+export interface SpellingFinding {
+  wordId: number;
+  word: string;
+  cell: string;
+  surface: string;
+  problems: readonly SpellingProblem[];
+}
+
+/** A dictionary file without its lexemes. (A mapped type: Omit would lose the named fields.) */
+export type LanguageSettings = { [K in keyof DictionaryFile as K extends "words" ? never : K]: DictionaryFile[K] };
+
 /** Everything the statistics module needs about one word. */
 export interface WordAnalysis {
   word: WordView;
@@ -51,8 +65,6 @@ export interface WordAnalysis {
   overrides: ReadonlyArray<{ spec: string; value: OverrideValue }>;
   paradigm: readonly ParadigmCell[];
 }
-
-const clone = <T>(x: T): T => structuredClone(x);
 
 function stableStringify(x: unknown): string {
   if (Array.isArray(x)) return `[${x.map(stableStringify).join(",")}]`;
@@ -63,14 +75,148 @@ function stableStringify(x: unknown): string {
 }
 
 /** Occurrences in a fixed order (by lexeme, then as generated), whatever order they were indexed in. */
-const ordered = (occs: readonly Occurrence[]): Occurrence[] => (clone(occs) as Occurrence[]).sort((a, b) => a.wordId - b.wordId);
+const ordered = (occs: readonly Occurrence[]): Occurrence[] =>
+  occs.map((o) => ({ ...o, alsoFills: [...o.alsoFills] })).sort((a, b) => a.wordId - b.wordId);
 
-function collisionsIn(index: ReadonlyMap<string, Occurrence[]>): Collision[] {
+/** How many different lexemes these occurrences come from. */
+function lexemeCount(occs: readonly Occurrence[]): number {
+  if (occs.length < 2) return occs.length;
+  const first = occs[0]!.wordId;
+  if (occs.every((o) => o.wordId === first)) return 1;
+  return new Set(occs.map((o) => o.wordId)).size;
+}
+
+const byKey = (a: Collision, b: Collision) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
+/**
+ * Collisions in `next` (a whole index, or changed keys only) that weren't in `current`
+ * or now involve more lexemes than they did.
+ */
+function addedCollisions(next: ReadonlyMap<string, Occurrence[]>, current: ReadonlyMap<string, Occurrence[]>): Collision[] {
   const out: Collision[] = [];
-  for (const [key, occs] of index) {
-    if (new Set(occs.map((o) => o.wordId)).size > 1) out.push({ key, occurrences: ordered(occs) });
+  for (const [key, occs] of next) {
+    const after = lexemeCount(occs);
+    if (after > 1 && after > Math.max(1, lexemeCount(current.get(key) ?? []))) out.push({ key, occurrences: ordered(occs) });
   }
-  return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  return out.sort(byKey);
+}
+
+/**
+ * Changes to the collision index for regenerating some lexemes, built one lexeme at a
+ * time. Only keys those lexemes had or get are touched, and collisions are known as
+ * soon as they appear (a key only gains occurrences while the patch is built), so a
+ * check can report "so far" while it runs.
+ */
+class IndexPatch {
+  readonly patch = new Map<string, Occurrence[]>();
+  readonly keys = new Map<number, string[]>();
+  private readonly found = new Set<string>();
+
+  private readonly index: ReadonlyMap<string, Occurrence[]>;
+  private readonly gone: ReadonlySet<number>;
+  private readonly oldKeys: ReadonlyArray<readonly string[] | undefined>;
+
+  /**
+   * @param index the current index
+   * @param gone ids of the lexemes being regenerated (their current forms leave the index)
+   * @param oldKeys their current keys
+   */
+  constructor(index: ReadonlyMap<string, Occurrence[]>, gone: ReadonlySet<number>, oldKeys: ReadonlyArray<readonly string[] | undefined>) {
+    this.index = index;
+    this.gone = gone;
+    this.oldKeys = oldKeys;
+  }
+
+  private start(k: string): Occurrence[] {
+    let list = this.patch.get(k);
+    if (!list) {
+      list = (this.index.get(k) ?? []).filter((o) => !this.gone.has(o.wordId));
+      this.patch.set(k, list);
+    }
+    return list;
+  }
+
+  /** A regenerated lexeme's occurrences, with their keys. */
+  add(id: number, occurrences: ReadonlyArray<{ key: string; occurrence: Occurrence }>): void {
+    const mine = new Set<string>();
+    for (const { key, occurrence } of occurrences) {
+      mine.add(key);
+      this.start(key).push(occurrence);
+    }
+    for (const k of mine) {
+      if (this.found.has(k)) continue;
+      const after = lexemeCount(this.patch.get(k)!);
+      if (after > 1 && after > Math.max(1, lexemeCount(this.index.get(k) ?? []))) this.found.add(k);
+    }
+    this.keys.set(id, [...mine]);
+  }
+
+  /** Take the regenerated lexemes' old forms out of every key they were in (step by step). */
+  *settle(): Generator<number, void> {
+    let n = 0;
+    for (const keys of this.oldKeys) {
+      for (const k of keys ?? []) this.start(k);
+      if (++n % 500 === 0) yield n;
+    }
+  }
+
+  /** The collisions added so far (all of them once every lexeme is added). */
+  collisions(): Collision[] {
+    return [...this.found].sort().map((key) => ({ key, occurrences: ordered(this.patch.get(key)!) }));
+  }
+}
+
+/** Regenerated lexemes, their index changes and the collisions they add: ready to commit. */
+export interface Plan extends IndexChanges {
+  defs: Record<string, PatternDef>;
+}
+
+/** What regenerating lexemes changes: compiled classes, entries, index changes, and collisions added. */
+export interface IndexChanges {
+  patterns: Map<string, CompiledPattern>;
+  entries: Map<number, Entry>;
+  patch: Map<string, Occurrence[]>;
+  keys: Map<number, string[]>;
+  collisions: Collision[];
+}
+
+/** The same for a new grammar. */
+export interface GrammarPlan extends IndexChanges {
+  file: DictionaryFile;
+  ctx: PatternContext;
+}
+
+/**
+ * A change to classes or grammar, checked a little at a time against every lexeme
+ * (see Stepwise): `collisions` lists the identical forms found so far, and once done,
+ * apply() makes the change at once, without checking again. It is refused if the
+ * language changed in the meantime.
+ */
+export class ChangeCheck<P extends { collisions: Collision[] } = { collisions: Collision[] }> extends Stepwise<P> {
+  private readonly live: { patch?: IndexPatch };
+  private readonly applyPlan: (plan: P) => void;
+
+  constructor(work: Generator<Progress, P>, stale: () => boolean, live: { patch?: IndexPatch }, applyPlan: (plan: P) => void) {
+    super(work, stale);
+    this.live = live;
+    this.applyPlan = applyPlan;
+  }
+
+  /** The collisions the change adds: those found so far, or all of them once done. */
+  get collisions(): Collision[] {
+    return this.result?.collisions ?? this.live.patch?.collisions() ?? [];
+  }
+
+  /**
+   * Make the change (finishing the check first if needed). Throws the check's error,
+   * or CollisionError unless allowCollisions; returns the collisions it added.
+   */
+  apply(opts: { allowCollisions?: boolean } = {}): Collision[] {
+    const plan = this.finish();
+    if (plan.collisions.length && !opts.allowCollisions) throw new CollisionError(plan.collisions);
+    this.applyPlan(plan);
+    return plan.collisions;
+  }
 }
 
 /**
@@ -170,8 +316,22 @@ export class Lexicon {
   space: FeatureSpace;
   /** Format version of the data this was loaded from (1 = Python version). */
   readonly loadedVersion: number;
-  /** True when there are changes not yet saved. */
-  dirty = false;
+  private changedSinceSave = false;
+  private changes = 0;
+
+  /** True when there are changes not yet saved. Setting it true counts as a change (see revision). */
+  get dirty(): boolean {
+    return this.changedSinceSave;
+  }
+  set dirty(v: boolean) {
+    if (v) this.changes++;
+    this.changedSinceSave = v;
+  }
+
+  /** Goes up with every change: a stepwise check started at one revision is stale at the next. */
+  get revision(): number {
+    return this.changes;
+  }
 
   private raw: Record<string, unknown>;
   private ctx: PatternContext;
@@ -182,6 +342,10 @@ export class Lexicon {
   private nextId = 1;
   /** Lexemes whose forms aren't worked out yet (deferForms), in order. */
   private readonly pending = new Set<number>();
+  /** Keys of the index shared by two or more lexemes: the collisions, kept up to date. */
+  private readonly shared = new Set<string>();
+  /** The index's keys in order, for prefix search (made when needed, dropped when keys come or go). */
+  private sortedKeys: string[] | null = null;
 
   /**
    * Build from parsed JSON. Existing collisions are loaded, not rejected.
@@ -195,7 +359,7 @@ export class Lexicon {
    */
   constructor(data: unknown = { patterns: {}, words: [] }, opts: { deferForms?: boolean } = {}) {
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new DictionaryError("top level must be an object");
-    const file = clone(data) as DictionaryFile;
+    const file = copy(data) as DictionaryFile;
     const version = file.format_version ?? 1;
     if (version !== 1 && version !== FORMAT_VERSION) {
       throw new DictionaryError(`unsupported format_version ${version} (this version reads 1 and ${FORMAT_VERSION})`);
@@ -293,7 +457,7 @@ export class Lexicon {
    */
   private compileWord(input: unknown, id: number, patterns: ReadonlyMap<string, CompiledPattern> = this.patterns, owned = false, forms = true): Entry {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new DictionaryError("a lexeme must be an object");
-    const def = (owned ? input : clone(input)) as WordDef;
+    const def = (owned ? input : copy(input)) as WordDef;
     for (const k of ["stem", "pos", "pattern"] as const) {
       if (typeof def[k] !== "string" || !def[k]) throw new DictionaryError(`'${k}' must be a non-empty string`);
     }
@@ -344,16 +508,16 @@ export class Lexicon {
     const canon = new Map<string, { forms: string[]; status: ParadigmCell["status"] }>();
     const used = new Set<number>();
     const cells: ParadigmCell[] = [];
-    for (const cell of pattern.cells) {
-      const values = resolveCell(pattern.space, pattern.order, cell.values, merges);
-      const canonical = cellKey(pattern.order, values);
+    for (const layout of pattern.layout(merges)) {
+      const { cell, values, canonical } = layout;
       let result = canon.get(canonical);
       if (!result) {
         // Most specific override wins; on a tie, the later one.
         let best = -1;
-        overrides.forEach((o, i) => {
+        for (let i = 0; i < overrides.length; i++) {
+          const o = overrides[i]!;
           if (specMatches(o.spec, values) && (best < 0 || o.spec.size >= overrides[best]!.spec.size)) best = i;
-        });
+        }
         if (best >= 0) {
           used.add(best);
           const v = overrides[best]!.value;
@@ -361,7 +525,7 @@ export class Lexicon {
             ? { forms: [], status: "missing" }
             : { forms: [...new Set(Array.isArray(v) ? v : [v])], status: "override" };
         } else {
-          const forms = pattern.generate(stems, values);
+          const forms = pattern.generateCell(stems, layout);
           result = forms ? { forms, status: "regular" } : { forms: [], status: "missing" };
         }
         canon.set(canonical, result);
@@ -398,20 +562,36 @@ export class Lexicon {
       keys.add(k);
       const list = this.index.get(k);
       if (list) list.push(o);
-      else this.index.set(k, [o]);
+      else { this.index.set(k, [o]); this.sortedKeys = null; }
     }
     e.keys = [...keys];
+    for (const k of keys) if (lexemeCount(this.index.get(k)!) > 1) this.shared.add(k);
+  }
+
+  /** Set (or with an empty list, remove) one key of the index, keeping `shared` and `sortedKeys` in step. */
+  private setOccurrences(k: string, occs: Occurrence[]): void {
+    if (occs.length) {
+      if (!this.index.has(k)) this.sortedKeys = null;
+      this.index.set(k, occs);
+    } else if (this.index.delete(k)) {
+      this.sortedKeys = null;
+    }
+    if (lexemeCount(occs) > 1) this.shared.add(k);
+    else this.shared.delete(k);
   }
 
   private sigOf(e: Entry): string {
     return (e.sig ??= stableStringify(e.def));
   }
 
+  /** `def` is a copy made when first read, so listing every lexeme stays quick. (Entries' defs are never changed in place.) */
   private view(e: Entry): WordView {
+    let def: WordDef | undefined;
     return {
       id: e.id, stem: e.def.stem, pos: e.def.pos, pattern: e.def.pattern,
       ...(e.def.gloss !== undefined ? { gloss: e.def.gloss } : {}),
-      label: e.label, def: clone(e.def),
+      label: e.label,
+      get def() { return (def ??= copy(e.def)); },
     };
   }
 
@@ -455,35 +635,87 @@ export class Lexicon {
     const e = this.entries.get(id);
     if (!e) throw new DictionaryError(`no lexeme with id ${id}`);
     this.build(e);
-    return clone(e.paradigm);
+    return copy(e.paradigm);
   }
 
   /** Which words and cells produce this surface form? */
   lookup(surface: string): Occurrence[] {
     this.complete();
-    return clone(this.index.get(this.key(surface)) ?? []);
+    return copy(this.index.get(this.key(surface)) ?? []);
   }
 
   /** Every form (merged cells counted once) that breaks a spelling rule of the alphabet. */
-  spellingProblems(): Array<{ wordId: number; word: string; cell: string; surface: string; problems: SpellingProblem[] }> {
-    this.complete();
-    const out = [];
+  spellingProblems(orthography: Orthography = this.orthography): SpellingFinding[] {
+    return runAll(this.spellingSteps(orthography));
+  }
+
+  /** spellingProblems() a little at a time (see Stepwise); `found` lists the problems so far. */
+  spellingProblemsStepwise(orthography: Orthography = this.orthography): Stepwise<SpellingFinding[]> & { found: SpellingFinding[] } {
+    const found: SpellingFinding[] = [];
+    return Object.assign(new Stepwise(this.spellingSteps(orthography, found), this.staleTest()), { found });
+  }
+
+  private *spellingSteps(orthography: Orthography, out: SpellingFinding[] = []): Generator<Progress, SpellingFinding[]> {
+    while (this.pending.size) { this.workOnForms(25); yield { done: 0, total: 0 }; }
+    const total = this.entries.size;
+    let n = 0;
     for (const e of this.entries.values()) {
       for (const c of e.paradigm) {
         if (c.merged) continue;
         for (const surface of c.forms) {
-          const problems = this.orthography.check(surface);
+          const problems = orthography.check(surface);
           if (problems.length) out.push({ wordId: e.id, word: e.label, cell: c.key, surface, problems });
         }
       }
+      if (++n % 50 === 0) yield { done: n, total };
     }
     return out;
   }
 
+
   /** Surfaces produced by two or more different words. Repeats inside one word are fine. */
   findCollisions(): Collision[] {
     this.complete();
-    return collisionsIn(this.index);
+    return [...this.shared].sort().map((key) => ({ key, occurrences: ordered(this.index.get(key)!) }));
+  }
+
+  /** How many forms are shared by two or more lexemes (findCollisions().length, without listing them). */
+  get collisionCount(): number {
+    this.complete();
+    return this.shared.size;
+  }
+
+  /** Ids of the lexemes with a form shared with another lexeme. */
+  collidingWordIds(): Set<number> {
+    this.complete();
+    const ids = new Set<number>();
+    for (const k of this.shared) for (const o of this.index.get(k)!) ids.add(o.wordId);
+    return ids;
+  }
+
+  /**
+   * Forms starting with `prefix` (compared as keys), in key order (then by lexeme), up
+   * to `limit` occurrences: for searching as you type.
+   */
+  lookupPrefix(prefix: string, limit = 200): Occurrence[] {
+    this.complete();
+    const p = this.key(prefix);
+    const keys = (this.sortedKeys ??= [...this.index.keys()].sort());
+    let lo = 0;
+    let hi = keys.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (keys[mid]! < p) lo = mid + 1;
+      else hi = mid;
+    }
+    const out: Occurrence[] = [];
+    for (let i = lo; i < keys.length && keys[i]!.startsWith(p) && out.length < limit; i++) {
+      for (const o of ordered(this.index.get(keys[i]!)!)) {
+        if (out.length >= limit) break;
+        out.push(o);
+      }
+    }
+    return out;
   }
 
   /** The collisions one lexeme is part of (as findCollisions() would list them), quickly. */
@@ -493,10 +725,9 @@ export class Lexicon {
     if (!e) throw new DictionaryError(`no lexeme with id ${id}`);
     const out: Collision[] = [];
     for (const key of e.keys ?? []) {
-      const occs = this.index.get(key) ?? [];
-      if (new Set(occs.map((o) => o.wordId)).size > 1) out.push({ key, occurrences: ordered(occs) });
+      if (this.shared.has(key)) out.push({ key, occurrences: ordered(this.index.get(key)!) });
     }
-    return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    return out.sort(byKey);
   }
 
   private collisionsFor(e: Entry): Collision[] {
@@ -509,7 +740,7 @@ export class Lexicon {
     const out: Collision[] = [];
     for (const [key, mine] of byKey) {
       const others = (this.index.get(key) ?? []).filter((o) => o.wordId !== e.id);
-      if (others.length) out.push({ key, occurrences: clone([...others, ...mine]) });
+      if (others.length) out.push({ key, occurrences: copy([...others, ...mine]) });
     }
     return out.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   }
@@ -583,10 +814,7 @@ export class Lexicon {
     const keys = this.entries.get(id)?.keys ?? [...this.index.keys()];
     for (const k of keys) {
       const occs = this.index.get(k);
-      if (!occs) continue;
-      const kept = occs.filter((o) => o.wordId !== id);
-      if (kept.length) this.index.set(k, kept);
-      else this.index.delete(k);
+      if (occs) this.setOccurrences(k, occs.filter((o) => o.wordId !== id));
     }
   }
 
@@ -617,7 +845,7 @@ export class Lexicon {
   /** A pattern's own definition, as stored (not merged with what it extends). */
   patternDef(name: string): PatternDef | undefined {
     const d = this.patternDefs[name];
-    return d && clone(d);
+    return d && copy(d);
   }
 
   /** Who depends on a pattern: words using it directly, and patterns that extend it. */
@@ -635,7 +863,7 @@ export class Lexicon {
   previewPattern(name: string, def: PatternDef, word: Omit<WordDef, "pos" | "pattern"> & { pos?: string }):
     { pattern: CompiledPattern; cells: ParadigmCell[] } {
     checkPatternName(name);
-    const defs = { ...this.patternDefs, [name]: clone(def) };
+    const defs = { ...this.patternDefs, [name]: copy(def) };
     const pattern = new CompiledPattern(name, defs, this.ctx);
     const patterns = new Map(this.patterns).set(name, pattern);
     const entry = this.compileWord({ ...word, pos: word.pos ?? pattern.pos ?? "word", pattern: name }, -1, patterns);
@@ -646,13 +874,13 @@ export class Lexicon {
   addPattern(name: string, def: PatternDef): void {
     checkPatternName(name);
     if (this.patterns.has(name)) throw new DictionaryError(`pattern "${name}" already exists`);
-    this.commit(this.plan({ ...this.patternDefs, [name]: clone(def) }, [name]));
+    this.commit(this.plan({ ...this.patternDefs, [name]: copy(def) }, [name]));
   }
 
   /** Collisions that replacing (or adding) a pattern would introduce. Changes nothing. */
   checkPattern(name: string, def: PatternDef): Collision[] {
     checkPatternName(name);
-    return this.plan({ ...this.patternDefs, [name]: clone(def) }, [name]).collisions;
+    return this.plan({ ...this.patternDefs, [name]: copy(def) }, [name]).collisions;
   }
 
   /**
@@ -662,7 +890,7 @@ export class Lexicon {
    */
   updatePattern(name: string, def: PatternDef, opts: { allowCollisions?: boolean } = {}): Collision[] {
     if (!this.patterns.has(name)) throw new DictionaryError(`no pattern "${name}"`);
-    const plan = this.plan({ ...this.patternDefs, [name]: clone(def) }, [name]);
+    const plan = this.plan({ ...this.patternDefs, [name]: copy(def) }, [name]);
     if (plan.collisions.length && !opts.allowCollisions) throw new CollisionError(plan.collisions);
     this.commit(plan);
     return plan.collisions;
@@ -696,7 +924,14 @@ export class Lexicon {
    * without touching the current state. `changed` names the patterns whose definition
    * changed; patterns extending them are recompiled too.
    */
-  private plan(defs: Record<string, PatternDef>, changed: string[], rename?: [string, string]) {
+  private plan(defs: Record<string, PatternDef>, changed: string[], rename?: [string, string]): Plan {
+    return runAll(this.planSteps(defs, changed, rename));
+  }
+
+  /** plan(), a few lexemes at a time; `live.patch` shows the collisions found so far. */
+  private *planSteps(defs: Record<string, PatternDef>, changed: string[], rename?: [string, string], live: { patch?: IndexPatch } = {}): Generator<Progress, Plan> {
+    // Lexemes left as they are must have their forms in the index: finish them, a few at a time.
+    while (this.pending.size) { this.workOnForms(25); yield { done: 0, total: 0 }; }
     const affected = new Set<string>();
     for (const n of Object.keys(defs)) {
       const seen = new Set<string>();
@@ -710,12 +945,17 @@ export class Lexicon {
       const kept = !affected.has(n) && this.patterns.get(n);
       patterns.set(n, kept || new CompiledPattern(n, defs, this.ctx));
     }
-    const entries = new Map<number, Entry>();
-    for (const e of this.entries.values()) {
-      const def = rename && e.def.pattern === rename[0] ? { ...e.def, pattern: rename[1] } : e.def;
-      if (!affected.has(def.pattern) && !changed.includes(e.def.pattern)) { entries.set(e.id, e); continue; }
+    const defOf = (e: Entry) => (rename && e.def.pattern === rename[0] ? { ...e.def, pattern: rename[1] } : e.def);
+    const todo = [...this.entries.values()].filter((e) => affected.has(defOf(e).pattern) || changed.includes(e.def.pattern));
+    const patch = new IndexPatch(this.index, new Set(todo.map((e) => e.id)), todo.map((e) => e.keys));
+    live.patch = patch;
+    const regenerated = new Map<number, Entry>();
+    const total = todo.length;
+    for (let i = 0; i < todo.length; i++) {
+      const e = todo[i]!;
+      let next: Entry;
       try {
-        entries.set(e.id, this.compileWord(def, e.id, patterns));
+        next = this.compileWord(defOf(e), e.id, patterns);
       } catch (err) {
         if (err instanceof DictionaryError) {
           const msg = err.message.startsWith(e.label) ? err.message : `${e.label}: ${err.message}`;
@@ -723,11 +963,44 @@ export class Lexicon {
         }
         throw err;
       }
+      regenerated.set(e.id, next);
+      patch.add(e.id, this.keyed(next));
+      if (i % 20 === 19) yield { done: i + 1, total };
     }
-    return { defs, patterns, ...this.reindex(entries) };
+    for (const _ of patch.settle()) yield { done: total, total };
+    const entries = new Map<number, Entry>();
+    for (const e of this.entries.values()) entries.set(e.id, regenerated.get(e.id) ?? e);
+    return { defs, patterns, entries, patch: patch.patch, keys: patch.keys, collisions: patch.collisions() };
   }
 
-  /** Index a set of entries, and find the collisions they add: new ones, or ones with more words than before. */
+  /** A lexeme's occurrences with their comparison keys. */
+  private keyed(e: Entry): Array<{ key: string; occurrence: Occurrence }> {
+    return this.occurrences(e).map((occurrence) => ({ key: this.key(occurrence.surface), occurrence }));
+  }
+
+  /** The revision this lexicon is at, as a staleness test for stepwise checks. */
+  private staleTest(): () => boolean {
+    const at = this.revision;
+    return () => this.revision !== at;
+  }
+
+  /**
+   * checkPattern() a little at a time (see ChangeCheck): call step() until done,
+   * showing progress and the collisions found so far; then apply() saves the class
+   * (new or changed) without checking again.
+   */
+  checkPatternStepwise(name: string, def: PatternDef): ChangeCheck<Plan> {
+    checkPatternName(name);
+    const isNew = !this.patterns.has(name);
+    const live: { patch?: IndexPatch } = {};
+    const work = this.planSteps({ ...this.patternDefs, [name]: copy(def) }, [name], undefined, live);
+    return new ChangeCheck(work, this.staleTest(), live, (plan) => {
+      if (isNew === this.patterns.has(name)) throw new DictionaryError(isNew ? `pattern "${name}" already exists` : `no pattern "${name}"`);
+      this.commit(plan);
+    });
+  }
+
+  /** Index a whole set of entries (every key may change), and find the collisions they add. */
   private reindex(entries: Map<number, Entry>) {
     this.complete(); // (entries left as they were are this lexicon's own, so they are finished too)
     const index = new Map<string, Occurrence[]>();
@@ -743,16 +1016,26 @@ export class Lexicon {
       }
       keys.set(e.id, [...mine]);
     }
-    const before = new Map(this.findCollisions().map((c) => [c.key, new Set(c.occurrences.map((o) => o.wordId)).size]));
-    const collisions = collisionsIn(index).filter((c) => new Set(c.occurrences.map((o) => o.wordId)).size > (before.get(c.key) ?? 1));
-    return { entries, index, keys, collisions };
+    return { entries, index, keys, collisions: addedCollisions(index, this.index) };
+  }
+
+  /** Make an index change: a whole new index, or a patch of changed keys; and each regenerated lexeme's keys. */
+  private applyIndex(change: { index?: Map<string, Occurrence[]>; patch?: Map<string, Occurrence[]>; keys: Map<number, string[]> }): void {
+    if (change.index) {
+      this.index.clear();
+      this.shared.clear();
+      this.sortedKeys = null;
+      for (const [k, v] of change.index) this.setOccurrences(k, v);
+    }
+    for (const [k, v] of change.patch ?? []) this.setOccurrences(k, v);
+    for (const [id, k] of change.keys) this.entries.get(id)!.keys = k;
   }
 
   // ---- other top-level fields (name, description, notes, …) ------------------------
 
   /** A top-level field that isn't part of the grammar or the words: name, description, your own notes. */
   getProperty(key: string): unknown {
-    return clone(this.raw[key]);
+    return copy(this.raw[key]);
   }
 
   /** Set (or with undefined, remove) such a field. The structural fields have their own methods. */
@@ -760,7 +1043,7 @@ export class Lexicon {
     const structural = ["format_version", "orthography", "features", "paradigms", "intrinsic", "merge", "patterns", "words"];
     if (structural.includes(key)) throw new DictionaryError(`"${key}" can't be set this way`);
     if (value === undefined) delete this.raw[key];
-    else this.raw[key] = clone(value);
+    else this.raw[key] = copy(value);
     this.dirty = true;
   }
 
@@ -772,19 +1055,17 @@ export class Lexicon {
    * is rebuilt. Invalid definitions throw and change nothing.
    */
   setOrthography(def: OrthographyDef): void {
-    const next = new Orthography(clone(def));
+    const next = new Orthography(copy(def));
     const before = this.orthography;
     this.orthography = next;
     try {
       const { index, keys } = this.reindex(new Map(this.entries));
-      this.index.clear();
-      for (const [k, v] of index) this.index.set(k, v);
-      for (const [id, k] of keys) this.entries.get(id)!.keys = k;
+      this.applyIndex({ index, keys });
     } catch (e) {
       this.orthography = before;
       throw e;
     }
-    this.raw.orthography = clone(def);
+    this.raw.orthography = copy(def);
     this.dirty = true;
   }
 
@@ -804,17 +1085,18 @@ export class Lexicon {
   replaceGrammar(file: DictionaryFile, opts: { allowCollisions?: boolean } = {}): Collision[] {
     const plan = this.planGrammar(file);
     if (plan.collisions.length && !opts.allowCollisions) throw new CollisionError(plan.collisions);
-    const { patterns: defs, words: _w, ...rest } = plan.file;
-    this.space = plan.ctx.space;
-    this.ctx = plan.ctx;
-    this.raw = { ...rest, orthography: this.raw.orthography };
-    if (this.raw.orthography === undefined) delete this.raw.orthography;
-    this.commit({ defs, patterns: plan.patterns, entries: plan.entries, index: plan.index, keys: plan.keys });
+    this.commitGrammar(plan);
     return plan.collisions;
   }
 
   private planGrammar(next: DictionaryFile) {
-    const file = clone(next);
+    return runAll(this.planGrammarSteps(next));
+  }
+
+  /** planGrammar(), a few lexemes at a time; `live.patch` shows the collisions found so far. */
+  private *planGrammarSteps(next: DictionaryFile, live: { patch?: IndexPatch } = {}): Generator<Progress, GrammarPlan> {
+    while (this.pending.size) { this.workOnForms(25); yield { done: 0, total: 0 }; }
+    const file = copy(next);
     upgradeDictionary(file);
     if (!Array.isArray(file.words) || file.words.length !== this.entries.size) {
       throw new DictionaryError("the lexemes must be the current lexemes, in order (start from toJSON())");
@@ -823,33 +1105,61 @@ export class Lexicon {
     const defs = file.patterns ?? {};
     const patterns = new Map<string, CompiledPattern>();
     for (const n of Object.keys(defs)) patterns.set(n, new CompiledPattern(n, defs, ctx));
-    const ids = [...this.entries.keys()];
+    const old = [...this.entries.values()];
+    // Every lexeme is regenerated, but the comparison keys don't change: patch the index as for a class change.
+    const patch = new IndexPatch(this.index, new Set(old.map((e) => e.id)), old.map((e) => e.keys));
+    live.patch = patch;
     const entries = new Map<number, Entry>();
-    file.words.forEach((w, i) => {
-      const id = ids[i]!;
+    const total = old.length;
+    for (let i = 0; i < file.words.length; i++) {
+      const id = old[i]!.id;
+      let entry: Entry;
       try {
-        entries.set(id, this.compileWord(w, id, patterns));
+        entry = this.compileWord(file.words[i], id, patterns);
       } catch (err) {
         if (err instanceof DictionaryError) {
-          const label = this.entries.get(id)!.label;
+          const label = old[i]!.label;
           throw new DictionaryError(`the change breaks a lexeme: ${err.message.startsWith(label) ? err.message : `${label}: ${err.message}`}`);
         }
         throw err;
       }
-    });
-    return { file, ctx, patterns, ...this.reindex(entries) };
+      entries.set(id, entry);
+      patch.add(id, this.keyed(entry));
+      if (i % 20 === 19) yield { done: i + 1, total };
+    }
+    for (const _ of patch.settle()) yield { done: total, total };
+    return { file, ctx, patterns, entries, patch: patch.patch, keys: patch.keys, collisions: patch.collisions() };
   }
 
-  private commit(plan: { defs: Record<string, PatternDef>; patterns: Map<string, CompiledPattern>; entries: Map<number, Entry>; index: Map<string, Occurrence[]>; keys: Map<number, string[]> }): void {
+  /**
+   * checkGrammar() a little at a time (see ChangeCheck); apply() then replaces the
+   * grammar like replaceGrammar(), without checking again.
+   */
+  checkGrammarStepwise(file: DictionaryFile): ChangeCheck<GrammarPlan> {
+    const live: { patch?: IndexPatch } = {};
+    return new ChangeCheck(this.planGrammarSteps(file, live), this.staleTest(), live, (plan) => this.commitGrammar(plan));
+  }
+
+  private commitGrammar(plan: GrammarPlan): void {
+    const { patterns: defs, words: _w, ...rest } = plan.file;
+    this.space = plan.ctx.space;
+    this.ctx = plan.ctx;
+    this.raw = { ...rest, orthography: this.raw.orthography };
+    if (this.raw.orthography === undefined) delete this.raw.orthography;
+    this.commit({ defs: defs ?? {}, patterns: plan.patterns, entries: plan.entries, patch: plan.patch, keys: plan.keys });
+  }
+
+  private commit(plan: {
+    defs: Record<string, PatternDef>; patterns: Map<string, CompiledPattern>; entries: Map<number, Entry>;
+    index?: Map<string, Occurrence[]>; patch?: Map<string, Occurrence[]>; keys: Map<number, string[]>;
+  }): void {
     for (const k of Object.keys(this.patternDefs)) delete this.patternDefs[k];
-    Object.assign(this.patternDefs, clone(plan.defs));
+    Object.assign(this.patternDefs, copy(plan.defs));
     this.patterns.clear();
     for (const [k, v] of plan.patterns) this.patterns.set(k, v);
     this.entries.clear();
     for (const [k, v] of plan.entries) this.entries.set(k, v);
-    this.index.clear();
-    for (const [k, v] of plan.index) this.index.set(k, v);
-    for (const [id, k] of plan.keys) this.entries.get(id)!.keys = k;
+    this.applyIndex(plan);
     this.dirty = true;
   }
 
@@ -869,17 +1179,22 @@ export class Lexicon {
   }
 
   toJSON(): DictionaryFile {
+    return { ...this.settings(), words: [...this.entries.values()].map((e) => copy(e.def)) };
+  }
+
+  /** toJSON() without the lexemes (grammar, classes, orthography, …): quick however many there are. */
+  settings(): LanguageSettings {
+    return copy(this.top());
+  }
+
+  /** Everything but the lexemes, not copied: only for reading. */
+  private top(): LanguageSettings {
     const { format_version: _v, ...rest } = this.raw;
-    return {
-      format_version: FORMAT_VERSION,
-      ...clone(rest),
-      patterns: clone(this.patternDefs),
-      words: [...this.entries.values()].map((e) => clone(e.def)),
-    };
+    return { format_version: FORMAT_VERSION, ...rest, patterns: this.patternDefs };
   }
 
   serialize(): string {
-    return JSON.stringify(this.toJSON(), null, 2) + "\n";
+    return JSON.stringify({ ...this.top(), words: [...this.entries.values()].map((e) => e.def) }, null, 2) + "\n";
   }
 
   /** Call after the data has been written somewhere. */

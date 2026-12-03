@@ -3,15 +3,14 @@
 // the library's grammar functions on it, so endings, merges and non-standard forms
 // follow renames and removals. Saving replaces the grammar all-or-nothing.
 
+import { createCheckRunner, progressText } from "./checks.js";
+
 const RESERVED = /[=|,.*\s]/;
 
 /**
  * @param ui helpers from app.js: { state, h, fill, plural, errorText, paradigmView, save, grammar,
  *   Lexicon, CollisionError, groupCollisions, afterGrammarChange, openClass }
  */
-/** From this many lexemes, a change is checked against every lexeme only when it is saved, not while editing. */
-const CHECK_ON_SAVE_FROM = 1500;
-
 export function createPosEditor(ui) {
   const { state, h, fill, plural, errorText, paradigmView, save, grammar, Lexicon, CollisionError, groupCollisions, afterGrammarChange, openClass } = ui;
   const $ = (sel) => document.querySelector(sel);
@@ -21,6 +20,11 @@ export function createPosEditor(ui) {
   const ed = { name: null, draftName: "", draft: null, original: "", isNew: false, openFeature: null, allowCollisions: false, opError: null, sample: "" };
 
   const lex = () => state.lex;
+  /** Checks the draft against every lexeme in the background (see checks.js). */
+  const checks = createCheckRunner(() => showCheck());
+  /** What a check is for: the grammar as it would be saved, and the language's revision. */
+  const keyFor = (file) => `${lex().revision}\u0000${JSON.stringify(file)}`;
+  let checkingKey = null;
   const isDirty = () => ed.draft !== null && (ed.isNew || JSON.stringify(ed.draft) + ed.draftName !== ed.original);
   const specText = (s) => (s === undefined ? "" : typeof s === "string" ? s : Object.entries(s).map(([f, v]) => `${f}=${[].concat(v).join(",")}`).join("|"));
 
@@ -29,6 +33,8 @@ export function createPosEditor(ui) {
   }
 
   function discard() {
+    checks.cancel();
+    checkingKey = null;
     ed.name = null;
     ed.draft = null;
     ed.isNew = false;
@@ -46,6 +52,7 @@ export function createPosEditor(ui) {
     ed.draftName = name;
     ed.isNew = false;
     ed.draft = lex().toJSON();
+    ed.revision = lex().revision;
     ed.original = JSON.stringify(ed.draft) + name;
     ed.openFeature = null;
     ed.allowCollisions = false;
@@ -76,6 +83,9 @@ export function createPosEditor(ui) {
     render();
   }
 
+  /** The language's grammar and lexemes for counting what uses a part of speech (without copying every lexeme). */
+  const current = () => ({ ...lex().settings(), words: lex().words });
+
   /** The draft with the name change applied, if the name is usable. */
   function effective() {
     const name = ed.draftName.trim();
@@ -90,15 +100,16 @@ export function createPosEditor(ui) {
     renderList();
     const box = $("#pos-editor");
     if (!lex()) return fill(box);
-    if (ed.draft && !isDirty() && !ed.isNew) { // pick up changes made elsewhere (keeps the open panel)
+    if (ed.draft && !ed.isNew && ed.revision !== lex().revision && !isDirty()) { // pick up changes made elsewhere (keeps the open panel)
       ed.draft = lex().toJSON();
+      ed.revision = lex().revision;
       ed.original = JSON.stringify(ed.draft) + ed.name;
     }
     if (!ed.draft || !ed.draft.paradigms?.[ed.name]) {
       ed.draft = null;
       return fill(box, h("p", { class: "muted" }, "Select a part of speech to edit it, or create a new one."));
     }
-    const usage = ed.isNew ? { classes: [], words: 0 } : grammar.partOfSpeechUsage(lex().toJSON(), ed.name);
+    const usage = ed.isNew ? { classes: [], words: 0 } : grammar.partOfSpeechUsage(current(), ed.name);
     const why = usage.classes.length ? `used by the classes ${usage.classes.join(", ")}` : usage.words ? `used by ${plural(usage.words, "lexeme")}` : "";
     fill(box,
       h("div", { class: "word-head" },
@@ -124,7 +135,7 @@ export function createPosEditor(ui) {
   function renderList() {
     const ul = $("#pos-list-side");
     if (!lex()) return fill(ul);
-    const file = lex().toJSON();
+    const file = current();
     const names = Object.keys(file.paradigms ?? {});
     fill(ul,
       names.length ? null : h("li", { class: "empty" }, "No parts of speech yet."),
@@ -238,43 +249,72 @@ export function createPosEditor(ui) {
 
     const preview = $("#pos-preview");
     let candidate = null;
+    let file = null;
     try {
-      const file = effective();
-      // A large language is checked as a whole only when saving (see saveDraft); collisions found then are shown here.
-      const deferred = lex().wordCount > CHECK_ON_SAVE_FROM;
-      if (ed.saveCollisions && ed.saveCollisions.draft !== JSON.stringify(file)) { ed.saveCollisions = null; ed.allowCollisions = false; } // changed since
-      const collisions = deferred ? ed.saveCollisions?.list ?? [] : lex().checkGrammar(file);
-      if (deferred && !ed.saveCollisions) problems.push(h("p", { class: "muted" }, `With ${plural(lex().wordCount, "lexeme")}, every lexeme is checked when you save.`));
+      file = effective();
       candidate = new Lexicon(file, { deferForms: true }); // only the sample lexeme's forms are needed
-      if (collisions.length) {
-        const groups = groupCollisions(collisions);
-        problems.push(h("div", { class: "msg warn" },
-          `This change makes ${plural(collisions.length, "form")} identical to other lexemes' forms:\n`,
-          groups.slice(0, 6).map((g) => `  ${g.words.join(" ↔ ")}: ${g.collisions.slice(0, 5).map((c) => c.occurrences[0].surface).join(", ")}\n`)),
-          h("label", { class: "inline" },
-            h("input", { type: "checkbox", checked: ed.allowCollisions, onchange: (e) => { ed.allowCollisions = e.target.checked; refresh(); } }),
-            "Save anyway"));
-        if (!ed.allowCollisions) ok = false;
-      }
     } catch (e) {
       ok = false;
       problems.push(h("div", { class: "msg error" }, errorText(e)));
     }
     if (!ed.isNew && isDirty() && ok) {
-      const u = grammar.partOfSpeechUsage(lex().toJSON(), ed.name);
+      const u = grammar.partOfSpeechUsage(current(), ed.name);
       if (u.classes.length || u.words) problems.push(h("p", { class: "muted" }, `Saving regenerates ${plural(u.classes.length, "class", "classes")} and ${plural(u.words, "lexeme")}.`));
     }
+    problems.push(h("div", { id: "pos-check" }));
     fill($("#pos-problems"), problems);
-    const btn = $("#pos-save");
-    if (btn) btn.disabled = !ok || !isDirty();
+    ed.ready = ok;
+    // Every lexeme is checked in the background; the result shows in #pos-check as it comes.
+    if (ok && isDirty()) {
+      const key = keyFor(file);
+      if (!checks.get(key)) ed.allowCollisions = false; // a new draft: "Save anyway" is asked again
+      checkingKey = key;
+      checks.run(key, () => lex().checkGrammarStepwise(file));
+    } else {
+      checkingKey = null;
+      checks.cancel();
+    }
+    showCheck();
     if (preview) fill(preview, candidate ? previewOf(candidate, name && !RESERVED.test(name) ? name : ed.name) : null);
+  }
+
+  /** The background check's status: progress and identical forms so far, then the result. */
+  function showCheck() {
+    const box = $("#pos-check");
+    const btn = $("#pos-save");
+    const check = checkingKey ? checks.get(checkingKey) : null;
+    let ok = Boolean(ed.ready);
+    if (box) {
+      const items = [];
+      if (check) {
+        const collisions = check.collisions;
+        if (check.error) {
+          ok = false;
+          items.push(h("div", { class: "msg error" }, errorText(check.error)));
+        } else if (!check.done) {
+          items.push(h("p", { class: "muted" }, progressText(check, plural), collisions.length ? ` ${plural(collisions.length, "identical form")} so far.` : ""));
+        }
+        if (collisions.length && !check.error) {
+          const groups = groupCollisions(collisions);
+          items.push(h("div", { class: "msg warn" },
+            `This change makes ${plural(collisions.length, "form")} identical to other lexemes' forms${check.done ? "" : " (so far)"}:\n`,
+            groups.slice(0, 6).map((g) => `  ${g.words.join(" ↔ ")}: ${g.collisions.slice(0, 5).map((c) => c.occurrences[0].surface).join(", ")}\n`)),
+            h("label", { class: "inline" },
+              h("input", { type: "checkbox", checked: ed.allowCollisions, onchange: (e) => { ed.allowCollisions = e.target.checked; showCheck(); } }),
+              "Save anyway"));
+          if (!ed.allowCollisions) ok = false;
+        }
+      }
+      fill(box, items);
+    }
+    if (btn) btn.disabled = !ok || !isDirty();
   }
 
   /** A sample word's forms under the draft, or the number of forms per word. */
   function previewOf(candidate, pos) {
-    const order = candidate.toJSON().paradigms?.[pos] ?? [];
+    const order = candidate.settings().paradigms?.[pos] ?? [];
     const cells = candidate.space.enumerate(order).length;
-    const before = ed.isNew ? null : lex().space.enumerate(lex().toJSON().paradigms?.[ed.name] ?? []).length;
+    const before = ed.isNew ? null : lex().space.enumerate(lex().settings().paradigms?.[ed.name] ?? []).length;
     const count = h("p", { class: "muted" }, before !== null && before !== cells ? `${before} → ${cells} forms per lexeme.` : `${plural(cells, "form")} per lexeme.`);
     const words = candidate.words.filter((w) => w.pos === pos);
     if (!words.length) return [count, h("p", { class: "muted" }, "No lexemes to preview yet.")];
@@ -291,12 +331,12 @@ export function createPosEditor(ui) {
   function saveDraft() {
     const name = ed.draftName.trim();
     try {
-      lex().replaceGrammar(effective(), { allowCollisions: ed.allowCollisions });
+      // The background check, finished here if it hasn't yet; a new one if the language changed meanwhile.
+      const file = effective();
+      checkingKey = keyFor(file); // (a new key if the language changed since: a new check)
+      checks.run(checkingKey, () => lex().checkGrammarStepwise(file)).apply({ allowCollisions: ed.allowCollisions });
     } catch (e) {
-      if (e instanceof CollisionError && lex().wordCount > CHECK_ON_SAVE_FROM) {
-        ed.saveCollisions = { list: e.collisions, draft: JSON.stringify(effective()) }; // shown by refresh, with "Save anyway"
-        return refresh();
-      }
+      if (e instanceof CollisionError) return showCheck(); // listed there, with "Save anyway"
       fill($("#pos-problems"), h("div", { class: "msg error" }, e instanceof CollisionError ? "This change makes forms identical to other lexemes' forms. Tick “Save anyway” to save it." : errorText(e)));
       return;
     }

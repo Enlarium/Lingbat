@@ -26,7 +26,7 @@ node src/node/cli.ts examples/spanish.json forms pens --filter "tense_mood=pres"
 node src/node/cli.ts language/language.json alphabet linguistics.md --stress latin
 node src/node/cli.ts language/language.json forms tel --filter "case=nom" --ipa
 node src/node/cli.ts language/language.json export language.zip   # for File › Import in the page
-npm test                         # 37 tests
+npm test                         # 41 tests
 npm run build                    # emits dist/ (JS + .d.ts)
 ```
 
@@ -364,8 +364,25 @@ but leaves their forms for later: `lex.paradigm(id)` works out one lexeme's,
 `lex.pendingForms`), and anything that needs them all (collisions, spelling,
 statistics, changes) finishes them first. Use it for data this program saved: an
 override for a merged cell is then only found when the forms are worked out.
-`lex.collisionsOf(id)` gives one lexeme's collisions without listing them all;
-`lex.wordCount` the number of lexemes.
+`lex.collisionsOf(id)` gives one lexeme's collisions without listing them all,
+`lex.collisionCount` and `lex.collidingWordIds()` how many forms are shared and by
+which lexemes (kept up to date, so instant), `lex.lookupPrefix(text, limit)` forms
+starting with some text, and `lex.wordCount` the number of lexemes. Spelling
+results are remembered per form by each `Orthography`;
+`lex.spellingProblems(orthography)` checks every form against other (draft) rules.
+
+**Checks a little at a time.** `lex.checkPatternStepwise(name, def)` and
+`lex.checkGrammarStepwise(file)` check a change without blocking: call `step()`
+until it returns true, showing `progress` and the `collisions` found so far, then
+`apply({ allowCollisions })` makes the change without checking again. A mistake is
+left in `error`, as is a change to the language while the check was running.
+`lex.spellingProblemsStepwise(orthography)` does the same for spelling, with the
+problems so far in `found`, and `statisticsStepwise(lex, options)` for statistics.
+
+**Copies.** What `lex.words`, `lex.toJSON()` and the like return can be changed
+freely. A word's `def` is copied when first read, so listing every lexeme is
+quick; `lex.settings()` is `toJSON()` without the lexemes, for when only the
+grammar, classes or orthography are needed.
 
 **Versions as differences.** `diff(a, b)` and `applyDelta(a, delta)` (any JSON);
 `pushVersion(chain, { id, time, text })` adds a version to a history chain,

@@ -2,7 +2,8 @@
 // counted once), not about how often words occur in real text.
 
 import { cellKey, describeMerge } from "./features.ts";
-import type { Lexicon } from "./lexicon.ts";
+import type { Lexicon, WordAnalysis } from "./lexicon.ts";
+import { Stepwise, runAll, type Progress } from "./stepwise.ts";
 import { DictionaryError } from "./types.ts";
 
 export type StatSource = "stems" | "forms";
@@ -93,24 +94,51 @@ function ranked(c: Counter, top?: number): Ranked[] {
   return (top === undefined ? rows : rows.slice(0, top)).map(([k, n]) => [k, n, total ? round(n / total) : 0]);
 }
 
-export function statistics(
-  lex: Lexicon,
-  opts: { source?: StatSource; pos?: string; top?: number } = {},
-): Statistics {
+export interface StatisticsOptions {
+  source?: StatSource;
+  pos?: string;
+  top?: number;
+}
+
+export function statistics(lex: Lexicon, opts: StatisticsOptions = {}): Statistics {
+  return runAll(statisticsSteps(lex, opts));
+}
+
+/** statistics() a little at a time (see Stepwise); stopped with an error if the language changes meanwhile. */
+export function statisticsStepwise(lex: Lexicon, opts: StatisticsOptions = {}): Stepwise<Statistics> {
+  const at = lex.revision;
+  return new Stepwise(statisticsSteps(lex, opts), () => lex.revision !== at);
+}
+
+function* statisticsSteps(lex: Lexicon, opts: StatisticsOptions): Generator<Progress, Statistics> {
   const source = opts.source ?? "stems";
   if (!STAT_SOURCES.includes(source)) throw new DictionaryError(`source must be one of ${STAT_SOURCES.join(", ")}`);
   const top = opts.top;
+  while (lex.pendingForms) { lex.workOnForms(25); yield { done: 0, total: 0 }; }
   const words = lex.analysis(opts.pos);
+  // Progress counts each lexeme twice: once for the letters, once for the structure.
+  const total = 2 * words.length;
 
-  const strings = source === "stems"
-    ? words.map((w) => w.word.stem)
-    : [...new Set(words.flatMap((w) => w.paradigm.filter((c) => !c.merged).flatMap((c) => c.forms.map((f) => lex.key(f)))))].sort();
+  let strings: string[];
+  if (source === "stems") {
+    strings = words.map((w) => w.word.stem);
+  } else {
+    const keys = new Set<string>();
+    for (let i = 0; i < words.length; i++) {
+      for (const c of words[i]!.paradigm) if (!c.merged) for (const f of c.forms) keys.add(lex.key(f));
+      if (i % 50 === 49) yield { done: Math.floor(i / 4), total };
+    }
+    strings = [...keys].sort();
+  }
 
   const letters = new Counter(), initial = new Counter(), final = new Counter(), bigrams = new Counter();
   const lengths = new Map<number, number>();
   const endings = { "1": new Counter(), "2": new Counter(), "3": new Counter() };
   const positional = new Map<number, Counter>();
+  let read = 0;
   for (const s of strings) {
+    // (With forms as the source, the first quarter went on collecting them.)
+    if (++read % 200 === 0) yield { done: Math.floor(words.length * (source === "stems" ? read / strings.length : 0.25 + (0.75 * read) / strings.length)), total };
     const ls = lex.orthography.letters(s);
     if (!ls.length) continue;
     lengths.set(ls.length, (lengths.get(ls.length) ?? 0) + 1);
@@ -167,12 +195,11 @@ export function statistics(
     letter_by_position: Object.fromEntries(
       [...positional].sort((a, b) => a[0] - b[0]).slice(0, 8).map(([i, c]) => [String(i), ranked(c, 3)]),
     ),
-    lexicon: lexiconStatistics(lex, opts.pos, top),
+    lexicon: yield* lexiconSteps(lex, words, top, total),
   };
 }
 
-function lexiconStatistics(lex: Lexicon, pos: string | undefined, top: number | undefined): LexiconStatistics {
-  const words = lex.analysis(pos);
+function* lexiconSteps(lex: Lexicon, words: readonly WordAnalysis[], top: number | undefined, total: number): Generator<Progress, LexiconStatistics> {
   const posC = new Counter(), patternC = new Counter(), overrideC = new Counter(), missingC = new Counter();
   const irregular: LexiconStatistics["irregularity_by_pattern"] = {};
   const merges = new Map<string, MergeRow>();
@@ -180,7 +207,9 @@ function lexiconStatistics(lex: Lexicon, pos: string | undefined, top: number | 
   const index = new Map<string, Set<number>>();
   let cells = 0, distinctCells = 0, formsTotal = 0;
 
+  let counted = 0;
   for (const w of words) {
+    if (++counted % 25 === 0) yield { done: words.length + counted, total };
     const { word, pattern, paradigm } = w;
     posC.inc(word.pos);
     patternC.inc(pattern.name);

@@ -1,8 +1,9 @@
 // Browser-safe entry point: no Node imports. A GUI can use everything here directly
 // and handle loading/saving itself (fetch, File System Access API, localStorage, ...).
 
-export { Lexicon, type WordView, type WordAnalysis } from "./lexicon.ts";
-export { statistics, formatStatistics, STAT_SOURCES, type Statistics, type StatSource } from "./stats.ts";
+export { Lexicon, ChangeCheck, type WordView, type WordAnalysis, type LanguageSettings } from "./lexicon.ts";
+export { Stepwise, type Progress } from "./stepwise.ts";
+export { statistics, statisticsStepwise, formatStatistics, STAT_SOURCES, type Statistics, type StatisticsOptions, type StatSource } from "./stats.ts";
 export { CompiledPattern } from "./patterns.ts";
 export { FeatureSpace, parseSpec, specMatches, specToString, cellKey } from "./features.ts";
 export { Orthography, type Transcription } from "./orthography.ts";

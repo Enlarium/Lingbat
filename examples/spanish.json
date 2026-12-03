@@ -1,7 +1,7 @@
 {
   "format_version": 2,
   "name": "Español (sample)",
-  "description": "A small subset of Spanish: regular and stem-changing verbs of all three conjugations, nouns and adjectives. An example of a natural language in Lingbat; see the notes on some lexemes.",
+  "description": "A small subset of Spanish",
   "orthography": {
     "graphemes": {
       "a": {

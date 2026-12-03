@@ -50,6 +50,24 @@ export function createFileManager(ui) {
     return JSON.stringify({ format_version, name, ...rest }, null, 2) + "\n";
   }
 
+  /**
+   * Check a language file without stopping the page: its lexemes at once, then every
+   * form a little at a time, with progress in `box` (if given). Throws what a full load
+   * would (a lexeme whose forms can't be made), so nothing broken is kept.
+   */
+  async function checkLanguage(text, box) {
+    const checked = Lexicon.fromJSON(text, { deferForms: true });
+    const total = checked.pendingForms;
+    while (checked.pendingForms) {
+      const t = performance.now();
+      while (checked.pendingForms && performance.now() - t < 12) checked.workOnForms(25);
+      if (box && checked.pendingForms) fill(box, h("p", { class: "muted" }, `Checking ${plural(total, "lexeme")}… ${Math.floor((100 * (total - checked.pendingForms)) / total)}%`));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (box) fill(box);
+    return checked;
+  }
+
   // ---- actions ---------------------------------------------------------------------------
 
   /** Save: download the open language, with its version history, as <name>.zip. */
@@ -77,7 +95,7 @@ export function createFileManager(ui) {
     const langs = await storage.list();
     fill(box,
       h("h2", {}, "Open"),
-      h("p", { class: "muted" }, "Cached local languages. Use Save to make a persistent copy."),
+      h("p", { class: "muted" }, "Cached languages. Use Save to make a persistent copy."),
       langs.length
         ? h("table", { class: "languages" },
             h("thead", {}, h("tr", {}, ["Language", "Lexemes", "Classes", "Changed", "Saved to your computer", ""].map((t) => h("th", {}, t)))),
@@ -91,34 +109,42 @@ export function createFileManager(ui) {
               h("td", { class: "actions" },
                 l.id === state.langId ? h("span", { class: "tag" }, "open") : h("button", { onclick: () => openLanguage(l.id) }, "Open"),
                 h("button", { class: "danger", onclick: () => removeLanguage(l, box) }, "Delete"))))))
-        : h("p", {}, "No languages here yet. Start a ", h("a", { class: "word-link", onclick: () => ui.go("new") }, "new language"), ", or ",
-            h("a", { class: "word-link", onclick: () => ui.go("import") }, "import"), " one you saved."),
+        : h("p", {}, "No languages yet. Start a ", h("a", { class: "word-link", onclick: () => ui.go("new") }, "new language"), ", or ",
+            h("a", { class: "word-link", onclick: () => ui.go("import") }, "import"), " a saved language."),
       h("h3", {}, "Examples"),
-      h("p", { class: "muted" }, "Opening an example makes your own copy in this browser, to look around or change freely."),
+      h("p", { class: "muted" }, "Copy an example locally to explore and modify."),
       h("table", { class: "languages" },
         h("tbody", {}, EXAMPLES.map((ex) => h("tr", {},
           h("td", {}, h("strong", {}, ex.title)),
           h("td", { class: "muted" }, ex.about),
-          h("td", { class: "actions" }, h("button", { onclick: () => openExample(ex, box) }, "Try it")))))));
+          h("td", { class: "actions" }, h("button", { onclick: () => openExample(ex, box) }, "Open")))))));
   }
 
   /** Example languages bundled with the site (examples/ next to the page). */
   const EXAMPLES = [
-    { file: "spanish.json", title: "Spanish (sample)", about: "A small part of a natural language: regular and stem-changing verbs of all three conjugations, nouns with gender, and adjectives." },
+    { file: "spanish.json", title: "Spanish (sample)", about: "A small subset of Spanish as a natural-language example." },
   ];
 
+  /** True while an example or import is being checked: one at a time. */
+  let busy = false;
+
   async function openExample(ex, box) {
+    if (busy) return;
+    busy = true;
+    const out = box.querySelector(":scope > .example-msg") ?? box.appendChild(h("div", { class: "section-msg example-msg" }));
     try {
       const res = await fetch(new URL(`examples/${ex.file}`, document.baseURI));
       if (!res.ok) throw new Error(`the example couldn't be downloaded (${res.status})`);
-      const checked = Lexicon.fromJSON(await res.text());
+      const checked = await checkLanguage(await res.text(), out);
       const name = await freeName(checked.getProperty("name") ?? ex.title);
-      await openLanguage(await storage.create(name, withName(checked.serialize(), name)), `Opened a copy of the example as “${name}”`);
+      const text = withName(checked.serialize(), name);
+      // The checked language is shown as it is, so it takes the copy's name too.
+      checked.setProperty("name", name);
+      checked.markSaved();
+      await openLanguage(await storage.create(name, text), `Opened a copy of the example as “${name}”`, checked);
     } catch (e) {
-      const out = h("div", { class: "section-msg" });
-      box.append(out);
       msg(out, "error", `Can't open the example: ${errorText(e)}`);
-    }
+    } finally { busy = false; }
   }
 
   async function removeLanguage(l, box) {
@@ -157,17 +183,21 @@ export function createFileManager(ui) {
     const out = h("div", { class: "section-msg" });
     file.addEventListener("change", async () => {
       const f = file.files?.[0];
-      if (!f) return;
+      if (!f || busy) return;
+      busy = true;
       try {
         const pkg = await unpackLanguage(new Uint8Array(await f.arrayBuffer()), f.name);
-        const checked = Lexicon.fromJSON(pkg.text); // fails early with a clear message
-        const text = typeof checked.getProperty("name") === "string" ? checked.serialize() : withName(checked.serialize(), pkg.name);
+        const checked = await checkLanguage(pkg.text, out); // fails early with a clear message
+        const named = typeof checked.getProperty("name") === "string";
+        const text = named ? checked.serialize() : withName(checked.serialize(), pkg.name);
+        if (!named) { checked.setProperty("name", pkg.name); checked.markSaved(); }
         const twin = (await storage.list()).some((l) => l.name === pkg.name);
         await openLanguage(await storage.create(pkg.name, text, pkg.versions),
           `Imported ${f.name}${pkg.versions.length ? ` with ${plural(pkg.versions.length, "saved version")}` : ""}` +
           `${pkg.ignored?.length ? `; left out ${plural(pkg.ignored.length, "file")} that aren't part of a language (${pkg.ignored.map((n) => n.split("/").pop()).join(", ")})` : ""}` +
-          `${twin ? ` (another “${pkg.name}” is already here: you can rename one under Language › Overview)` : ""}`);
+          `${twin ? ` (another “${pkg.name}” is already here: you can rename one under Language › Overview)` : ""}`, checked);
       } catch (e) { msg(out, "error", `Can't import ${f.name}: ${errorText(e)}`); }
+      finally { busy = false; }
     });
     fill(box,
       h("h2", {}, "Import"),
@@ -211,7 +241,7 @@ export function createFileManager(ui) {
 
   function renderAlphabet(box) {
     const lex = state.lex;
-    const orth = lex.toJSON().orthography ?? {};
+    const orth = lex.settings().orthography ?? {};
     const graphemes = orth.graphemes ?? {};
     const letters = [...lex.orthography.alphabet];
     if (selectedLetter !== null && !(selectedLetter in graphemes)) selectedLetter = null;
@@ -220,7 +250,7 @@ export function createFileManager(ui) {
     /** Replace the letters; every change is kept at once (and can be undone). */
     const setLetters = (next, text) => {
       try {
-        lex.setOrthography({ ...lex.toJSON().orthography, graphemes: next });
+        lex.setOrthography({ ...lex.settings().orthography, graphemes: next });
       } catch (e) {
         return msg(out, "error", errorText(e));
       }
@@ -281,7 +311,7 @@ export function createFileManager(ui) {
     const stress = h("select", {
       onchange: () => {
         try {
-          lex.setOrthography({ ...lex.toJSON().orthography, stress: stress.value });
+          lex.setOrthography({ ...lex.settings().orthography, stress: stress.value });
           changed("#tab-alphabet", `Stress: ${stress.selectedOptions[0].textContent}.`);
         } catch (e) { msg(out, "error", errorText(e)); }
       },

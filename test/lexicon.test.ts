@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CollisionError, DictionaryError, Lexicon, grammar, parseAlphabet, pythonRegexToJs, pythonReplacementToJs, statistics, summarizeCollisions,
+  CollisionError, DictionaryError, Lexicon, grammar, parseAlphabet, pythonRegexToJs, pythonReplacementToJs, statistics, statisticsStepwise, summarizeCollisions,
   type DictionaryFile,
 } from "../src/index.ts";
 import { loadDictionary, saveDictionary, withDictionary } from "../src/node/store.ts";
@@ -916,4 +916,141 @@ test("deferred forms: the same lexicon, worked out later", () => {
   assert.throws(() => new Lexicon(bad), /applies to no form/);
   const late = new Lexicon(bad, { deferForms: true });
   assert.throws(() => late.findCollisions(), /lexeme crisis .*applies to no form/);
+  // Importing (web/files.js checkLanguage): a deferred load saves the same text without
+  // working out the forms, and working them out a few at a time finds the same mistakes.
+  const quick = new Lexicon(stress(), { deferForms: true });
+  assert.equal(quick.serialize(), new Lexicon(stress()).serialize());
+  assert.equal(quick.pendingForms, quick.wordCount);
+  const stepped = new Lexicon(bad, { deferForms: true });
+  assert.throws(() => { while (stepped.workOnForms(25)); }, /lexeme crisis .*applies to no form/);
+});
+
+test("collision index kept up to date matches one built from scratch", () => {
+  const lex = new Lexicon(spanish(), { deferForms: true });
+  // Collisions and prefix lookups described by lexeme and cell (ids differ between lexicons).
+  const shape = (l: Lexicon) => ({
+    collisions: l.findCollisions().map((c) => `${c.key}: ${c.occurrences.map((o) => `${o.word}/${o.cell}`).sort().join(" ")}`),
+    count: l.collisionCount,
+    colliding: [...l.collidingWordIds()].map((id) => l.getWord(id)!.label).sort(),
+    prefix: ["ha", "bu", "pie", "z", ""].map((p) => l.lookupPrefix(p, 50).map((o) => `${o.surface}/${o.word}/${o.cell}`).join(",")),
+  });
+  const check = (step: string) => assert.deepEqual(shape(lex), shape(new Lexicon(lex.toJSON())), step);
+  let seed = 3;
+  const rnd = (n: number) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * n);
+  check("start");
+  const ops = new Set<number>();
+  for (let i = 0; i < 60; i++) {
+    const words = lex.words;
+    const w = words[rnd(words.length)]!;
+    const op = rnd(6);
+    ops.add(op);
+    switch (op) {
+      case 0: lex.addWord({ ...w.def, stem: ["baj", "habl", "cas", "pens", "com"][rnd(5)]!, gloss: `g${i}` }, { allowCollisions: true }); break;
+      case 1: lex.updateWord(w.id, { ...w.def, stem: ["baj", "habl", "viv", "buen"][rnd(4)]! }, { allowCollisions: true }); break;
+      case 2: lex.removeWord(w.id); break;
+      case 3: {
+        const def = lex.patternDef("verb -ar")!;
+        const slot = structuredClone(def.slots![0]!);
+        (slot.affix as Record<string, unknown>)["pres.1.sg"] = ["o", "a", "e"][rnd(3)];
+        lex.updatePattern("verb -ar", { ...def, slots: [slot] }, { allowCollisions: true });
+        break;
+      }
+      case 4: lex.setOrthography({ ...lex.toJSON().orthography, case_sensitive: rnd(2) === 0 }); break;
+      case 5: {
+        const file = lex.toJSON();
+        lex.replaceGrammar(grammar.renameValue(file, "number", file.features!.number!.values[1]!, `pl${i}`), { allowCollisions: true });
+        break;
+      }
+    }
+    check(`step ${i}`);
+  }
+  assert.equal(ops.size, 6, "every kind of change was tried");
+});
+
+test("stepwise checks: same result a little at a time, collisions as they come, refused when stale", () => {
+  const verbAr = (lex: Lexicon, ending: string) => {
+    const def = lex.patternDef("verb -ar")!;
+    const slot = structuredClone(def.slots![0]!);
+    (slot.affix as Record<string, unknown>)["pres.1.sg"] = ending;
+    return { ...def, slots: [slot] };
+  };
+  // A noun "hablito": giving the -ar verbs' 1st person singular the ending -ito makes hablar's hablito.
+  const file = spanish();
+  file.words.push({ stem: "hablito", pos: "noun", pattern: "noun -s", gloss: "little talk", intrinsic: { gender: "m" } });
+  for (let i = 0; i < 100; i++) file.words.push({ stem: `cant${"aeiou"[i % 5]}${i}`, pos: "verb", pattern: "verb -ar", gloss: `sing ${i}` });
+  const lex = new Lexicon(file);
+  const def = verbAr(lex, "ito");
+  const expected = lex.checkPattern("verb -ar", def);
+  assert.ok(expected.length > 0);
+  const check = lex.checkPatternStepwise("verb -ar", def);
+  const counts: number[] = [];
+  let steps = 0;
+  while (!check.step(0)) { counts.push(check.collisions.length); steps++; }
+  assert.ok(steps > 3, "it took several steps");
+  assert.ok(counts.every((n, i) => i === 0 || n >= counts[i - 1]!), "collisions so far only grow");
+  assert.equal(check.progress.done, check.progress.total);
+  assert.deepEqual(check.collisions, expected);
+  assert.throws(() => check.apply(), CollisionError);
+  const other = new Lexicon(file);
+  other.updatePattern("verb -ar", def, { allowCollisions: true });
+  assert.deepEqual(check.apply({ allowCollisions: true }), expected);
+  assert.deepEqual(lex.toJSON(), other.toJSON());
+  assert.deepEqual(lex.findCollisions(), other.findCollisions());
+
+  // A check is refused once the language changed under it.
+  const stale = lex.checkPatternStepwise("verb -ar", verbAr(lex, "o"));
+  stale.step(0);
+  lex.setProperty("description", "changed");
+  assert.equal(stale.step(), true);
+  assert.match(stale.error!.message, /changed/);
+  assert.throws(() => stale.apply(), /changed/);
+  // A mistake shows as the check's error.
+  const broken = lex.checkPatternStepwise("verb -ar", { ...lex.patternDef("verb -ar")!, slots: [] });
+  assert.throws(() => broken.finish(), /./);
+
+  // Grammar: the same, compared with replaceGrammar.
+  const g = grammar.renameValue(lex.toJSON(), "number", "pl", "plural");
+  const gc = lex.checkGrammarStepwise(g);
+  while (!gc.step(0)) { /* a little at a time */ }
+  assert.equal(gc.error, null);
+  const viaReplace = new Lexicon(lex.toJSON());
+  viaReplace.replaceGrammar(g);
+  gc.apply();
+  assert.deepEqual(lex.toJSON(), viaReplace.toJSON());
+  assert.deepEqual(lex.findCollisions(), viaReplace.findCollisions());
+  // A deferred lexicon finishes its forms as part of the check.
+  const lazy = new Lexicon(file, { deferForms: true });
+  const lc = lazy.checkPatternStepwise("verb -ar", def);
+  lc.step(0);
+  assert.ok(lazy.pendingForms > 0, "forms are finished a little at a time too");
+  assert.deepEqual(lc.finish().collisions, expected);
+});
+
+test("lexemes and settings are copies: changing them changes nothing", () => {
+  const lex = new Lexicon(spanish());
+  const before = lex.serialize();
+  assert.equal(before, JSON.stringify(lex.toJSON(), null, 2) + "\n");
+  const word = lex.words[0]!;
+  word.def.stem = "changed";
+  assert.equal(word.def.stem, "changed"); // one copy per view
+  assert.equal(lex.words[0]!.def.stem, lex.words[0]!.stem);
+  const settings = lex.settings();
+  assert.equal("words" in settings, false);
+  settings.patterns[lex.patternNames[0]!]!.description = "changed";
+  const { words: _w, ...rest } = lex.toJSON();
+  assert.deepEqual(rest, lex.settings());
+  assert.equal(lex.serialize(), before);
+});
+
+test("statistics a little at a time: the same result, stopped when the language changes", () => {
+  const lex = new Lexicon(spanish(), { deferForms: true });
+  for (const source of ["stems", "forms"] as const) {
+    const job = statisticsStepwise(lex, { source, top: 5 });
+    while (!job.step(0));
+    assert.deepEqual(job.result, statistics(new Lexicon(spanish()), { source, top: 5 }));
+  }
+  const stale = statisticsStepwise(lex);
+  stale.step(0);
+  lex.removeWord(lex.words[0]!.id);
+  assert.throws(() => stale.finish(), /changed/);
 });

@@ -60,6 +60,26 @@ export function resolvePatternDef(
   return { def, chain: [...chain, { name, merge: own.merge }] };
 }
 
+/** One cell of a paradigm under a merge table. */
+export interface CellLayout {
+  cell: Cell;
+  /** The cell whose form it takes (itself unless merged). */
+  values: Values;
+  canonical: string;
+  merged: boolean;
+}
+
+/** How a cell's forms are made from a lexeme's stems. */
+interface Recipe {
+  stem: string;
+  /** Endings in slot order, each with its variants (empty strings left out). */
+  parts: Array<{ position: "prefix" | "suffix"; variants: string[] }>;
+  /** When there is one variant everywhere: what goes before and after the stem. */
+  single: { pre: string; suf: string } | null;
+  /** A class mistake found for this cell, thrown when a lexeme needs it. */
+  error?: string;
+}
+
 export class CompiledPattern {
   readonly name: string;
   readonly pos: string | undefined;
@@ -83,6 +103,10 @@ export class CompiledPattern {
   private readonly stemSelection: Array<{ spec: Spec; stem: string }> = [];
   private readonly phonology: Rule[];
   private readonly boundary: string;
+  /** Per merge table (the class's own, or a lexeme's): each cell's resolved values and canonical key. */
+  private readonly layouts = new WeakMap<MergeTable, CellLayout[]>();
+  /** Per canonical cell: the stem and endings it uses (the same for every lexeme). */
+  private readonly recipes = new Map<string, Recipe>();
 
   constructor(name: string, defs: Readonly<Record<string, PatternDef>>, ctx: PatternContext) {
     const where = `pattern "${name}"`;
@@ -288,6 +312,75 @@ export class CompiledPattern {
     }
     const out = combos.map((c) => this.finish([...c.pre, base, ...c.suf].join(this.boundary)));
     return [...new Set(out)];
+  }
+
+  /**
+   * Every cell under a merge table (the class's own, or a lexeme's with its special
+   * merges): worked out once per table and shared, since it doesn't depend on the stem.
+   */
+  layout(merges: MergeTable): readonly CellLayout[] {
+    let out = this.layouts.get(merges);
+    if (!out) {
+      out = this.cells.map((cell) => {
+        const values = resolveCell(this.space, this.order, cell.values, merges);
+        const canonical = cellKey(this.order, values);
+        return { cell, values, canonical, merged: canonical !== cell.key };
+      });
+      this.layouts.set(merges, out);
+    }
+    return out;
+  }
+
+  /** Like generate(), for a cell from layout(): its stem and endings are worked out once per class. */
+  generateCell(stems: Readonly<Record<string, string>>, cell: CellLayout): string[] | null {
+    if (this.kind === "forms") return this.generate(stems, cell.values);
+    let r = this.recipes.get(cell.canonical);
+    if (!r) {
+      r = this.recipe(cell.values);
+      this.recipes.set(cell.canonical, r);
+    }
+    const base = stems[r.stem];
+    if (base === undefined) {
+      throw new DictionaryError(`pattern "${this.name}" needs a "${r.stem}" stem for ${cell.canonical}; give the lexeme "stems": {"${r.stem}": "..."}`);
+    }
+    if (r.error) throw new DictionaryError(r.error);
+    if (r.single) return [this.finish(r.single.pre + base + r.single.suf)];
+    let combos: Array<{ pre: string[]; suf: string[] }> = [{ pre: [], suf: [] }];
+    for (const part of r.parts) {
+      const next: typeof combos = [];
+      for (const c of combos) {
+        for (const v of part.variants) {
+          if (v === "") next.push(c);
+          else if (part.position === "prefix") next.push({ pre: [v, ...c.pre], suf: c.suf });
+          else next.push({ pre: c.pre, suf: [...c.suf, v] });
+        }
+      }
+      combos = next;
+      if (combos.length > MAX_VARIANTS) throw new DictionaryError(`pattern "${this.name}": more than ${MAX_VARIANTS} variants for one cell`);
+    }
+    return [...new Set(combos.map((c) => this.finish([...c.pre, base, ...c.suf].join(this.boundary))))];
+  }
+
+  private recipe(values: Readonly<Values>): Recipe {
+    const stem = this.stemSelection.find((s) => specMatches(s.spec, values))?.stem ?? "default";
+    const parts: Recipe["parts"] = [];
+    for (const slot of this.slots) {
+      const key = this.slotKey(slot, values);
+      if (key === null) continue;
+      const variants = slot.affix.get(key) ?? slot.affix.get("*");
+      if (!variants) {
+        return { stem, parts, single: null, error: `class "${this.name}" has no ending for ${key} (slot "${slot.name}"): the class merges that form away, but this lexeme un-merges it` };
+      }
+      parts.push({ position: slot.position, variants });
+    }
+    let single: Recipe["single"] = null;
+    if (parts.every((p) => p.variants.length === 1)) {
+      const b = this.boundary;
+      const pre = parts.filter((p) => p.position === "prefix" && p.variants[0] !== "").map((p) => p.variants[0]!).reverse();
+      const suf = parts.filter((p) => p.position === "suffix" && p.variants[0] !== "").map((p) => p.variants[0]!);
+      single = { pre: pre.map((v) => v + b).join(""), suf: suf.map((v) => b + v).join("") };
+    }
+    return { stem, parts, single };
   }
 
   private finish(s: string): string {

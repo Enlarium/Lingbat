@@ -11,6 +11,9 @@ const DIAERESIS = "\u0308";
 /** Stands where the hiatus mark was: a grapheme can't be matched across it. */
 const BREAK = "\u0001";
 const STRESS_RULES: readonly StressRule[] = ["none", "initial", "final", "penult", "latin"];
+const NO_PROBLEMS: readonly SpellingProblem[] = Object.freeze([]);
+/** Most forms whose spelling check is remembered (about 50 MB at most); then it starts again. */
+const CHECK_CACHE_SIZE = 500_000;
 /** IPA vowel letters, for splitting a vowel grapheme's leading consonants (ʔh in "ʔhɑː") into the onset. */
 const IPA_VOWEL = /[aeiouyæɑɐɒɔəɘɛɜɞɤɨɪɯɵøœɶʉʊʏ]/u;
 
@@ -178,10 +181,25 @@ export class Orthography {
     return out;
   }
 
-  /** Spelling problems in a written form: letters outside the alphabet, and broken spelling rules. Empty when there is no alphabet. */
-  check(written: string): SpellingProblem[] {
-    return this.hasAlphabet ? this.spelling.check(this.tokens(written)) : [];
+  /**
+   * Spelling problems in a written form: letters outside the alphabet, and broken
+   * spelling rules. Empty when there is no alphabet. Results are remembered per form
+   * (an orthography never changes: a new alphabet or new rules make a new one), so
+   * checking every form again after an edit is mostly lookups. Don't change them.
+   */
+  check(written: string): readonly SpellingProblem[] {
+    if (!this.hasAlphabet) return NO_PROBLEMS;
+    let found = this.checked.get(written);
+    if (!found) {
+      const problems = this.spelling.check(this.tokens(written));
+      found = problems.length ? Object.freeze(problems) : NO_PROBLEMS;
+      if (this.checked.size >= CHECK_CACHE_SIZE) this.checked.clear();
+      this.checked.set(written, found);
+    }
+    return found;
   }
+
+  private readonly checked = new Map<string, readonly SpellingProblem[]>();
 
   /** The alphabet's graphemes and their definitions. */
   get alphabet(): ReadonlyMap<string, GraphemeDef> {

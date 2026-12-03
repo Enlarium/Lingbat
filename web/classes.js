@@ -1,4 +1,5 @@
 import { mergeEditor, specToRows, rowsToSpec, describeRow } from "./merges.js";
+import { createCheckRunner, progressText } from "./checks.js";
 
 // Classes tab: create and edit inflection classes (patterns) while the dictionary is open.
 // The draft definition is the single source of truth: the structured fields and the JSON
@@ -7,19 +8,20 @@ import { mergeEditor, specToRows, rowsToSpec, describeRow } from "./merges.js";
 /**
  * @param ui helpers from app.js: { state, h, fill, plural, errorText, paradigmView, save, renderAll, goToWord, CollisionError, groupCollisions }
  */
-/** From this many lexemes, a change is checked against every lexeme only when it is saved, not while editing. */
-const CHECK_ON_SAVE_FROM = 1500;
-
 export function createClassEditor(ui) {
   const { state, h, fill, plural, errorText, paradigmView, save, renderAll, goToWord, CollisionError, groupCollisions } = ui;
   const $ = (sel) => document.querySelector(sel);
   const EMPTY = "∅";
 
-  /** Editor state. `name` is the class being edited (null for a new one). */
-  const ed = { name: null, draftName: "", draft: null, original: "", sample: "", allowCollisions: false };
+  /** Editor state. `name` is the class being edited (null for a new one). `ready`: no problems apart from the check. */
+  const ed = { name: null, draftName: "", draft: null, original: "", sample: "", allowCollisions: false, ready: false };
+  /** Checks the draft against every lexeme in the background (see checks.js). */
+  const checks = createCheckRunner(() => showCheck());
+  /** What the running check is for: the draft as it will be saved, and the language's revision. */
+  const checkKey = () => `${ed.name}\u0000${lex().revision}\u0000${JSON.stringify(cleanup(structuredClone(ed.draft)))}`;
 
   const lex = () => state.lex;
-  const data = () => lex().toJSON();
+  const data = () => lex().settings();
   let timer;
   /** refresh() after typing pauses briefly: checking a class regenerates every word in it. */
   const refreshSoon = () => { clearTimeout(timer); timer = setTimeout(refresh, 150); };
@@ -431,32 +433,57 @@ export function createClassEditor(ui) {
     }
 
     if (ok && ed.name !== null) {
-      try {
-        // A large language is checked as a whole only when saving (see saveClass); collisions found then are shown here.
-        const deferred = lex().wordCount > CHECK_ON_SAVE_FROM;
-        if (ed.saveCollisions && ed.saveCollisions.draft !== JSON.stringify(ed.draft)) { ed.saveCollisions = null; ed.allowCollisions = false; } // changed since
-        const collisions = deferred ? ed.saveCollisions?.list ?? [] : lex().checkPattern(ed.name, ed.draft);
-        if (deferred && !ed.saveCollisions) problems.push(h("p", { class: "muted" }, `With ${plural(lex().wordCount, "lexeme")}, every lexeme is checked when you save.`));
-        const { words, extendedBy } = lex().patternUsage(ed.name);
-        if (words || extendedBy.length) {
-          problems.push(h("p", { class: "muted" }, `Saving regenerates ${plural(words, "lexeme")} in this class${extendedBy.length ? ` and the lexemes of ${extendedBy.join(", ")}` : ""}.`));
+      const { words, extendedBy } = lex().patternUsage(ed.name);
+      if (words || extendedBy.length) {
+        problems.push(h("p", { class: "muted" }, `Saving regenerates ${plural(words, "lexeme")} in this class${extendedBy.length ? ` and the lexemes of ${extendedBy.join(", ")}` : ""}.`));
+      }
+      problems.push(h("div", { id: "class-check" }));
+    }
+    ed.ready = ok;
+    showProblems(problems);
+    if (ok && ed.name !== null && isDirty()) {
+      const draft = cleanup(structuredClone(ed.draft));
+      const previous = checks.get(checkKey());
+      if (!previous) ed.allowCollisions = false; // a new draft: "Save anyway" is asked again
+      checks.run(checkKey(), () => lex().checkPatternStepwise(ed.name, draft));
+    } else {
+      checks.cancel();
+    }
+    showCheck();
+  }
+
+  /**
+   * The background check's status: progress and identical forms found so far, then the
+   * result. Save is possible while it runs (it then finishes the check first).
+   */
+  function showCheck() {
+    const box = $("#class-check");
+    const saveBtn = $("#class-save");
+    const check = ed.draft && ed.name !== null ? checks.get(checkKey()) : null;
+    let ok = ed.ready;
+    if (box) {
+      const items = [];
+      if (check) {
+        const collisions = check.collisions;
+        if (check.error) {
+          ok = false;
+          items.push(h("div", { class: "msg error" }, errorText(check.error)));
+        } else if (!check.done) {
+          items.push(h("p", { class: "muted" }, progressText(check, plural), collisions.length ? ` ${plural(collisions.length, "identical form")} so far.` : ""));
         }
-        if (collisions.length) {
+        if (collisions.length && !check.error) {
           const groups = groupCollisions(collisions);
-          problems.push(h("div", { class: "msg warn" },
-            `This change makes ${plural(collisions.length, "form")} identical to other lexemes' forms:\n`,
+          items.push(h("div", { class: "msg warn" },
+            `This change makes ${plural(collisions.length, "form")} identical to other lexemes' forms${check.done ? "" : " (so far)"}:\n`,
             groups.slice(0, 6).map((g) => `  ${g.words.join(" ↔ ")}: ${g.collisions.slice(0, 5).map((c) => c.occurrences[0].surface).join(", ")}${g.collisions.length > 5 ? ", …" : ""}\n`)),
             h("label", { class: "inline" },
-              h("input", { type: "checkbox", checked: ed.allowCollisions, onchange: (e) => { ed.allowCollisions = e.target.checked; refresh(); } }),
+              h("input", { type: "checkbox", checked: ed.allowCollisions, onchange: (e) => { ed.allowCollisions = e.target.checked; showCheck(); } }),
               "Save anyway"));
           if (!ed.allowCollisions) ok = false;
         }
-      } catch (e) {
-        ok = false;
-        problems.push(h("div", { class: "msg error" }, errorText(e)));
       }
+      fill(box, items);
     }
-    showProblems(problems);
     if (saveBtn) saveBtn.disabled = !ok || (ed.name !== null && !isDirty());
   }
 
@@ -470,17 +497,23 @@ export function createClassEditor(ui) {
         lex().addPattern(name, draft);
       } else {
         if (name !== ed.name && lex().getPattern(name)) throw new Error(`There is already a class called “${name}”.`);
-        lex().updatePattern(ed.name, draft, { allowCollisions: ed.allowCollisions });
+        if (JSON.stringify(draft) !== JSON.stringify(lex().patternDef(ed.name))) { // (not for a rename alone)
+          // The background check, finished here if it hasn't yet; a new one if the language changed meanwhile.
+          const check = checks.run(checkKey(), () => lex().checkPatternStepwise(ed.name, draft));
+          try {
+            check.apply({ allowCollisions: ed.allowCollisions });
+          } catch (e) {
+            if (e instanceof CollisionError) return showCheck(); // listed there, with "Save anyway"
+            throw e;
+          }
+        }
         if (name !== ed.name) lex().renamePattern(ed.name, name);
       }
     } catch (e) {
-      if (e instanceof CollisionError && lex().wordCount > CHECK_ON_SAVE_FROM) {
-        ed.saveCollisions = { list: e.collisions, draft: JSON.stringify(ed.draft) }; // shown by refresh, with "Save anyway"
-        return refresh();
-      }
       showProblems([h("div", { class: "msg error" }, e instanceof CollisionError ? "This change makes forms identical to other lexemes' forms. Tick “Save anyway” to save it." : errorText(e))]);
       return;
     }
+    checks.cancel();
     ed.name = null;
     ed.draft = null;
     save();
@@ -509,7 +542,7 @@ export function createClassEditor(ui) {
   return {
     render,
     /** Forget the draft (e.g. after reloading the file). */
-    reset() { ed.name = null; ed.draft = null; ed.sample = ""; },
+    reset() { checks.cancel(); ed.name = null; ed.draft = null; ed.sample = ""; },
     isDirty,
     open,
   };
