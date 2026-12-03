@@ -1,0 +1,838 @@
+{
+  "format_version": 2,
+  "description": "Draft from language.md. The structure follows the spec; every affix and stem is a placeholder.",
+  "features": {
+    "gender": {
+      "values": [
+        "m",
+        "f",
+        "n"
+      ]
+    },
+    "number": {
+      "values": [
+        "sg",
+        "du",
+        "pl"
+      ]
+    },
+    "person": {
+      "values": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    "clusivity": {
+      "values": [
+        "incl",
+        "excl"
+      ],
+      "applies_when": "person=1|number=du,pl"
+    },
+    "junctivity": {
+      "values": [
+        "conj",
+        "disj"
+      ],
+      "applies_when": "person=2|number=du,pl"
+    },
+    "case": {
+      "values": [
+        "nom",
+        "acc",
+        "dat",
+        "gen",
+        "poss",
+        "loc",
+        "all",
+        "abl",
+        "ins",
+        "com",
+        "voc"
+      ]
+    }
+  },
+  "paradigms": {
+    "noun": [
+      "number",
+      "case"
+    ],
+    "adjective": [
+      "gender",
+      "number",
+      "case"
+    ],
+    "determiner": [
+      "gender",
+      "number",
+      "case"
+    ],
+    "pronoun": [
+      "gender",
+      "case"
+    ]
+  },
+  "orthography": {
+    "graphemes": {
+      "p": {
+        "ipa": "p",
+        "class": "consonant"
+      },
+      "pp": {
+        "ipa": "pː",
+        "class": "consonant"
+      },
+      "b": {
+        "ipa": "b",
+        "class": "consonant"
+      },
+      "bb": {
+        "ipa": "bː",
+        "class": "consonant"
+      },
+      "q": {
+        "ipa": "pʰ",
+        "class": "consonant"
+      },
+      "qq": {
+        "ipa": "pːʰ",
+        "class": "consonant"
+      },
+      "p̦": {
+        "ipa": "pʲ",
+        "class": "consonant"
+      },
+      "pp̦": {
+        "ipa": "pːʲ",
+        "class": "consonant"
+      },
+      "b̦": {
+        "ipa": "bʲ",
+        "class": "consonant"
+      },
+      "bb̦": {
+        "ipa": "bːʲ",
+        "class": "consonant"
+      },
+      "t": {
+        "ipa": "t",
+        "class": "consonant"
+      },
+      "tt": {
+        "ipa": "tː",
+        "class": "consonant"
+      },
+      "d": {
+        "ipa": "d",
+        "class": "consonant"
+      },
+      "dd": {
+        "ipa": "dː",
+        "class": "consonant"
+      },
+      "ɥ": {
+        "ipa": "tʰ",
+        "class": "consonant"
+      },
+      "ɥɥ": {
+        "ipa": "tːʰ",
+        "class": "consonant"
+      },
+      "ț": {
+        "ipa": "tʲ",
+        "class": "consonant"
+      },
+      "tț": {
+        "ipa": "tːʲ",
+        "class": "consonant"
+      },
+      "d̦": {
+        "ipa": "dʲ",
+        "class": "consonant"
+      },
+      "dd̦": {
+        "ipa": "dːʲ",
+        "class": "consonant"
+      },
+      "c": {
+        "ipa": "k",
+        "class": "consonant"
+      },
+      "cc": {
+        "ipa": "kː",
+        "class": "consonant"
+      },
+      "g": {
+        "ipa": "g",
+        "class": "consonant"
+      },
+      "gg": {
+        "ipa": "gː",
+        "class": "consonant"
+      },
+      "k": {
+        "ipa": "kʰ",
+        "class": "consonant"
+      },
+      "kk": {
+        "ipa": "kːʰ",
+        "class": "consonant"
+      },
+      "c̦": {
+        "ipa": "kʲ",
+        "class": "consonant"
+      },
+      "cc̦": {
+        "ipa": "kːʲ",
+        "class": "consonant"
+      },
+      "g̦": {
+        "ipa": "gʲ",
+        "class": "consonant"
+      },
+      "gg̦": {
+        "ipa": "gːʲ",
+        "class": "consonant"
+      },
+      "m": {
+        "ipa": "m",
+        "class": "consonant"
+      },
+      "mm": {
+        "ipa": "mː",
+        "class": "consonant"
+      },
+      "n": {
+        "ipa": "n",
+        "class": "consonant"
+      },
+      "nn": {
+        "ipa": "nː",
+        "class": "consonant"
+      },
+      "m̦": {
+        "ipa": "mʲ",
+        "class": "consonant"
+      },
+      "mm̦": {
+        "ipa": "mːʲ",
+        "class": "consonant"
+      },
+      "n̦": {
+        "ipa": "nʲ",
+        "class": "consonant"
+      },
+      "nn̦": {
+        "ipa": "nːʲ",
+        "class": "consonant"
+      },
+      "r": {
+        "ipa": "ɾ",
+        "class": "consonant"
+      },
+      "rr": {
+        "ipa": "r",
+        "class": "consonant"
+      },
+      "r̦": {
+        "ipa": "ɾʲ",
+        "class": "consonant"
+      },
+      "rr̦": {
+        "ipa": "rʲ",
+        "class": "consonant"
+      },
+      "f": {
+        "ipa": "f",
+        "class": "consonant"
+      },
+      "ff": {
+        "ipa": "fː",
+        "class": "consonant"
+      },
+      "v": {
+        "ipa": "v",
+        "class": "consonant"
+      },
+      "vv": {
+        "ipa": "vː",
+        "class": "consonant"
+      },
+      "þ": {
+        "ipa": "θ",
+        "class": "consonant"
+      },
+      "þþ": {
+        "ipa": "θː",
+        "class": "consonant"
+      },
+      "ʌ": {
+        "ipa": "ð",
+        "class": "consonant"
+      },
+      "ʌʌ": {
+        "ipa": "ðː",
+        "class": "consonant"
+      },
+      "s": {
+        "ipa": "s",
+        "class": "consonant"
+      },
+      "ss": {
+        "ipa": "sː",
+        "class": "consonant"
+      },
+      "z": {
+        "ipa": "z",
+        "class": "consonant"
+      },
+      "zz": {
+        "ipa": "zː",
+        "class": "consonant"
+      },
+      "ʃ": {
+        "ipa": "ʃ",
+        "class": "consonant"
+      },
+      "ʃʃ": {
+        "ipa": "ʃː",
+        "class": "consonant"
+      },
+      "ʒ": {
+        "ipa": "ʒ",
+        "class": "consonant"
+      },
+      "ʒʒ": {
+        "ipa": "ʒː",
+        "class": "consonant"
+      },
+      "h": {
+        "ipa": "h",
+        "class": "consonant"
+      },
+      "v̦": {
+        "ipa": "vi̯",
+        "class": "consonant"
+      },
+      "vv̦": {
+        "ipa": "vːi̯",
+        "class": "consonant"
+      },
+      "ʌ̦": {
+        "ipa": "ði̯",
+        "class": "consonant"
+      },
+      "ʌʌ̦": {
+        "ipa": "ðːi̯",
+        "class": "consonant"
+      },
+      "ș": {
+        "ipa": "si̯",
+        "class": "consonant"
+      },
+      "sș": {
+        "ipa": "sːi̯",
+        "class": "consonant"
+      },
+      "z̦": {
+        "ipa": "zi̯",
+        "class": "consonant"
+      },
+      "zz̦": {
+        "ipa": "zːi̯",
+        "class": "consonant"
+      },
+      "ꞃ": {
+        "ipa": "ɹ",
+        "class": "consonant"
+      },
+      "ꞃꞃ": {
+        "ipa": "ɹː",
+        "class": "consonant"
+      },
+      "l": {
+        "ipa": "l",
+        "class": "consonant"
+      },
+      "ll": {
+        "ipa": "lː",
+        "class": "consonant"
+      },
+      "ȷ": {
+        "ipa": "j",
+        "class": "consonant"
+      },
+      "ȷȷ": {
+        "ipa": "jː",
+        "class": "consonant"
+      },
+      "w": {
+        "ipa": "w",
+        "class": "consonant"
+      },
+      "ww": {
+        "ipa": "wː",
+        "class": "consonant"
+      },
+      "ẁ": {
+        "ipa": "hw",
+        "class": "consonant"
+      },
+      "ts": {
+        "ipa": "t͜s",
+        "class": "consonant"
+      },
+      "dz": {
+        "ipa": "d͜z",
+        "class": "consonant"
+      },
+      "tʃ": {
+        "ipa": "t͜ʃ",
+        "class": "consonant"
+      },
+      "dʒ": {
+        "ipa": "d͜ʒ",
+        "class": "consonant"
+      },
+      "gn": {
+        "ipa": "ŋn",
+        "class": "consonant"
+      },
+      "ng": {
+        "ipa": "ŋː",
+        "class": "consonant"
+      },
+      "a": {
+        "ipa": "ɑ",
+        "class": "vowel"
+      },
+      "á": {
+        "ipa": "ɑː",
+        "class": "vowel"
+      },
+      "à": {
+        "ipa": "hɑ",
+        "class": "vowel"
+      },
+      "ǎ": {
+        "ipa": "ʔhɑː",
+        "class": "vowel"
+      },
+      "ꞛ": {
+        "ipa": "æ",
+        "class": "vowel"
+      },
+      "ꞛ́": {
+        "ipa": "æː",
+        "class": "vowel"
+      },
+      "ꞛ̀": {
+        "ipa": "hæ",
+        "class": "vowel"
+      },
+      "ꞛ̌": {
+        "ipa": "ʔhæː",
+        "class": "vowel"
+      },
+      "e": {
+        "ipa": "e",
+        "class": "vowel"
+      },
+      "é": {
+        "ipa": "eː",
+        "class": "vowel"
+      },
+      "è": {
+        "ipa": "he",
+        "class": "vowel"
+      },
+      "ě": {
+        "ipa": "ʔheː",
+        "class": "vowel"
+      },
+      "ɛ": {
+        "ipa": "ɛ",
+        "class": "vowel"
+      },
+      "ɛ́": {
+        "ipa": "ɛː",
+        "class": "vowel"
+      },
+      "ɛ̀": {
+        "ipa": "hɛ",
+        "class": "vowel"
+      },
+      "ɛ̌": {
+        "ipa": "ʔhɛː",
+        "class": "vowel"
+      },
+      "ı": {
+        "ipa": "i",
+        "class": "vowel"
+      },
+      "ı́": {
+        "ipa": "iː",
+        "class": "vowel"
+      },
+      "ı̀": {
+        "ipa": "hi",
+        "class": "vowel"
+      },
+      "ı̌": {
+        "ipa": "ʔhiː",
+        "class": "vowel"
+      },
+      "ꞁ": {
+        "ipa": "ɪ",
+        "class": "vowel"
+      },
+      "ꞁ́": {
+        "ipa": "ɪː",
+        "class": "vowel"
+      },
+      "ꞁ̀": {
+        "ipa": "hɪ",
+        "class": "vowel"
+      },
+      "ꞁ̌": {
+        "ipa": "ʔhɪː",
+        "class": "vowel"
+      },
+      "o": {
+        "ipa": "o",
+        "class": "vowel"
+      },
+      "ó": {
+        "ipa": "oː",
+        "class": "vowel"
+      },
+      "ò": {
+        "ipa": "ho",
+        "class": "vowel"
+      },
+      "ǒ": {
+        "ipa": "ʔhoː",
+        "class": "vowel"
+      },
+      "u": {
+        "ipa": "u",
+        "class": "vowel"
+      },
+      "ú": {
+        "ipa": "uː",
+        "class": "vowel"
+      },
+      "ù": {
+        "ipa": "hu",
+        "class": "vowel"
+      },
+      "ǔ": {
+        "ipa": "ʔhuː",
+        "class": "vowel"
+      },
+      "ae": {
+        "ipa": "ae̯",
+        "class": "vowel"
+      },
+      "aı": {
+        "ipa": "ai̯",
+        "class": "vowel"
+      },
+      "au": {
+        "ipa": "au̯",
+        "class": "vowel"
+      },
+      "eı": {
+        "ipa": "ei̯",
+        "class": "vowel"
+      },
+      "eu": {
+        "ipa": "eu̯",
+        "class": "vowel"
+      },
+      "oe": {
+        "ipa": "oe̯",
+        "class": "vowel"
+      },
+      "oı": {
+        "ipa": "oi̯",
+        "class": "vowel"
+      },
+      "ou": {
+        "ipa": "ou̯",
+        "class": "vowel"
+      },
+      "uı": {
+        "ipa": "ui̯",
+        "class": "vowel"
+      }
+    },
+    "stress": "latin"
+  },
+  "patterns": {
+    "noun_a": {
+      "pos": "noun",
+      "inherent": {
+        "gender": "m"
+      },
+      "description": "Nouns: number, then case. Gender is fixed per pattern (by morphology); a word's own 'inherent' overrides it.",
+      "slots": [
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "du": "ka",
+            "pl": "rı"
+          }
+        },
+        {
+          "name": "case",
+          "features": [
+            "case"
+          ],
+          "affix": {
+            "nom": "",
+            "acc": "n",
+            "dat": "le",
+            "gen": "s",
+            "poss": "sa",
+            "loc": "ta",
+            "all": "ne",
+            "abl": "tu",
+            "ins": "ma",
+            "com": "kem",
+            "voc": "o"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "([aeıou])\\+[aeıou]",
+          "replace": "$1+"
+        }
+      ]
+    },
+    "noun_b": {
+      "extends": "noun_a",
+      "inherent": {
+        "gender": "f"
+      },
+      "description": "Like noun_a, but the dual and plural share one non-singular form.",
+      "merge": {
+        "number": {
+          "du": "pl"
+        }
+      }
+    },
+    "adj_a": {
+      "pos": "adjective",
+      "description": "Adjectives agree in gender, number and case.",
+      "slots": [
+        {
+          "name": "gender",
+          "features": [
+            "gender"
+          ],
+          "affix": {
+            "m": "",
+            "f": "ra",
+            "n": "tu"
+          }
+        },
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "du": "ka",
+            "pl": "rı"
+          }
+        },
+        {
+          "name": "case",
+          "features": [
+            "case"
+          ],
+          "affix": {
+            "nom": "",
+            "acc": "n",
+            "dat": "le",
+            "gen": "s",
+            "poss": "sa",
+            "loc": "ta",
+            "all": "ne",
+            "abl": "tu",
+            "ins": "ma",
+            "com": "kem",
+            "voc": "o"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "([aeıou])\\+[aeıou]",
+          "replace": "$1+"
+        }
+      ]
+    },
+    "adj_b": {
+      "extends": "adj_a",
+      "description": "Like adj_a, but the dual and plural share one non-singular form.",
+      "merge": {
+        "number": {
+          "du": "pl"
+        }
+      }
+    },
+    "det_a": {
+      "extends": "adj_a",
+      "pos": "determiner",
+      "description": "Determiners decline like adjectives. The subtype is the word's 'subtype' field."
+    },
+    "pron_gendered": {
+      "pos": "pronoun",
+      "description": "Pronouns that inflect for gender. Number, person, clusivity and junctivity are fixed per word ('inherent').",
+      "slots": [
+        {
+          "name": "gender",
+          "features": [
+            "gender"
+          ],
+          "affix": {
+            "m": "",
+            "f": "ra",
+            "n": "tu"
+          }
+        },
+        {
+          "name": "case",
+          "features": [
+            "case"
+          ],
+          "affix": {
+            "nom": "",
+            "acc": "n",
+            "dat": "le",
+            "gen": "s",
+            "poss": "sa",
+            "loc": "ta",
+            "all": "ne",
+            "abl": "tu",
+            "ins": "ma",
+            "com": "kem",
+            "voc": "o"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "([aeıou])\\+[aeıou]",
+          "replace": "$1+"
+        }
+      ]
+    },
+    "pron_plain": {
+      "extends": "pron_gendered",
+      "description": "Pronouns that don't inflect for gender (they may still have one, in 'inherent'): one form per case.",
+      "merge": {
+        "gender": {
+          "f": "m",
+          "n": "m"
+        }
+      }
+    }
+  },
+  "words": [
+    {
+      "stem": "tel",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "teacher"
+    },
+    {
+      "stem": "vor",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "mother",
+      "inherent": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "selı",
+      "pos": "noun",
+      "pattern": "noun_b",
+      "gloss": "river"
+    },
+    {
+      "stem": "kal",
+      "pos": "adjective",
+      "pattern": "adj_a",
+      "gloss": "tall"
+    },
+    {
+      "stem": "dı",
+      "pos": "determiner",
+      "pattern": "det_a",
+      "gloss": "this",
+      "subtype": "demonstrative"
+    },
+    {
+      "stem": "me",
+      "pos": "pronoun",
+      "pattern": "pron_plain",
+      "gloss": "I",
+      "inherent": {
+        "number": "sg",
+        "person": "1"
+      },
+      "overrides": {
+        "case=voc": null
+      }
+    },
+    {
+      "stem": "nu",
+      "pos": "pronoun",
+      "pattern": "pron_plain",
+      "gloss": "we two (with you)",
+      "inherent": {
+        "number": "du",
+        "person": "1",
+        "clusivity": "incl"
+      },
+      "overrides": {
+        "case=voc": null
+      }
+    },
+    {
+      "stem": "vo",
+      "pos": "pronoun",
+      "pattern": "pron_plain",
+      "gloss": "you all (and others)",
+      "inherent": {
+        "number": "pl",
+        "person": "2",
+        "junctivity": "conj"
+      }
+    },
+    {
+      "stem": "ho",
+      "pos": "pronoun",
+      "pattern": "pron_gendered",
+      "gloss": "he/she/it",
+      "inherent": {
+        "number": "sg",
+        "person": "3"
+      },
+      "overrides": {
+        "case=voc": null
+      }
+    }
+  ]
+}

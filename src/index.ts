@@ -1,0 +1,18 @@
+// Browser-safe entry point: no Node imports. A GUI can use everything here directly
+// and handle loading/saving itself (fetch, File System Access API, localStorage, ...).
+
+export { Lexicon, type WordView, type WordAnalysis } from "./lexicon.ts";
+export { statistics, formatStatistics, STAT_SOURCES, type Statistics, type StatSource } from "./stats.ts";
+export { CompiledPattern } from "./patterns.ts";
+export { FeatureSpace, parseSpec, specMatches, specToString, cellKey } from "./features.ts";
+export { Orthography, type Transcription } from "./orthography.ts";
+export { SpellingRules, BUILT_IN_CLASSES, CONSTRAINTS, POSITIONS, type SpellingProblem, type Constraint } from "./spelling.ts";
+export { parseAlphabet } from "./alphabet.ts";
+export * as grammar from "./grammar.ts";
+export { pythonRegexToJs, pythonReplacementToJs } from "./rules.ts";
+export * from "./types.ts";
+export { parseOverrides, parseMerges, parseStems, formatOverrides, formatMerges, formatStems } from "./input.ts";
+export { zip, unzip, type ZipEntry } from "./zip.ts";
+export { packLanguage, unpackLanguage, slug, splitDictionary, joinDictionary, PARTS, type LanguagePackage, type PackagedVersion, type LanguageParts } from "./package.ts";
+export { undoTarget, type VersionInfo } from "./versions.ts";
+export { describeChanges } from "./diff.ts";

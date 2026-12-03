@@ -1,0 +1,1316 @@
+// Web interface. Everything runs here with the library itself; the server only loads and saves the file.
+
+import {
+  Lexicon, DictionaryError, CollisionError, grammar, statistics, Orthography, BUILT_IN_CLASSES, parseAlphabet,
+  packLanguage, unpackLanguage, slug, undoTarget, describeChanges, formatStatistics, groupCollisions,
+  formatMerges,
+} from "./lib/index.js";
+import { createClassEditor } from "./classes.js";
+import { createPosEditor } from "./pos.js";
+import { createFileManager } from "./files.js";
+import { createSpellingEditor } from "./spelling.js";
+import { storage, ConflictError } from "./storage.js";
+import { mergeEditor, specToRows, rowsToSpec, describeRow } from "./merges.js";
+
+// ---- state -----------------------------------------------------------------
+
+const state = {
+  lex: /** @type {Lexicon|null} */ (null),
+  langId: /** @type {string|null} */ (null), // the open language, in this browser's storage
+  rev: 0,                   // its revision this page is based on
+  downloadedRev: /** @type {number|null} */ (null), // the revision last saved to the user's computer
+  name: "",
+  selectedId: /** @type {number|null} */ (null),
+  editingId: /** @type {number|null} */ (null),
+  tab: "",
+  lastTab: "words",
+  filters: new Map(),       // pattern name -> { values: Map<feature, value>, row }
+  layout: localStorage.getItem("paradigmLayout") === "list" ? "list" : "table",
+};
+
+const $ = (sel) => document.querySelector(sel);
+
+/** Tiny element builder. Strings become text nodes, so data is never parsed as HTML. */
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k in el && !k.includes("-")) el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : String(c));
+  }
+  return el;
+}
+
+/** Replace an element's children; like h(), takes nested arrays and skips null/false. */
+function fill(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+}
+
+/** Tooltip attributes for written forms: their IPA (if the dictionary has an alphabet) and notes. */
+function tip(forms, notes = []) {
+  const orth = state.lex?.orthography;
+  const ipa = orth?.hasAlphabet
+    ? forms.map((f) => {
+        const t = orth.transcribe(f);
+        return { form: f, ipa: t.ipa, unknown: t.unknown };
+      })
+    : [];
+  const unknown = [...new Set(ipa.flatMap((t) => t.unknown))];
+  if (unknown.length) notes = [...notes, `not in the alphabet: ${unknown.join(" ")}`];
+  return {
+    "data-ipa": ipa.length ? JSON.stringify(ipa.map(({ form, ipa }) => [form, ipa])) : undefined,
+    "data-notes": notes.length ? notes.join("\n") : undefined,
+  };
+}
+
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+const lines = (text) => text.split("\n").map((t) => t.trim()).filter(Boolean);
+const errorText = (e) => (e instanceof Error ? e.message : String(e));
+
+// ---- loading and saving ----------------------------------------------------
+
+async function load() {
+  hideBanner();
+  const rec = state.langId ? await storage.get(state.langId) : null;
+  if (!rec) {
+    if (state.langId) showBanner("That language is no longer in this browser.", [["Choose another", () => showTab("open")]]);
+    state.langId = null;
+    state.lex = null;
+    $("#file-name").textContent = "(no language open)";
+    $("#undo-btn").disabled = true;
+    $("#history-btn").disabled = true;
+    document.title = "Lingbat";
+    setStatus("");
+    updateSaveButton();
+    renderAll();
+    showTab("open");
+    return;
+  }
+  try {
+    state.lex = Lexicon.fromJSON(rec.text);
+  } catch (e) {
+    state.lex = null;
+    showBanner(`Can't open ${rec.name}: ${errorText(e)}`, [["Choose another", () => showTab("open")]]);
+    setStatus("");
+    renderAll();
+    return;
+  }
+  state.name = rec.name;
+  state.rev = rec.rev;
+  state.downloadedRev = rec.downloadedRev;
+  $("#file-name").textContent = rec.name;
+  $("#history-btn").disabled = false;
+  document.title = `${rec.name} · Lingbat`;
+  const data = { name: rec.name };
+  if (state.lex.loadedVersion === 1) {
+    showBanner(`${data.name} is in the Python version's format. It will be rewritten in format 2 on the first change, after which the Python script can no longer read it.`);
+    $("#banner").style.background = "var(--warn-soft)";
+    $("#banner").style.color = "var(--warn)";
+  }
+  if (state.selectedId !== null && !state.lex.getWord(state.selectedId)) state.selectedId = null;
+  state.editingId = null;
+  resetForm();
+  classes.reset();
+  posEditor.reset();
+  spellingEditor.reset();
+  state.filters.clear();
+  setStatus("Kept in this browser", "ok");
+  updateSaveButton();
+  renderAll();
+  refreshUndo();
+}
+
+let saving = Promise.resolve();
+
+/**
+ * Keep every change: the whole dictionary goes to this browser's storage. Saves run
+ * one after another, each based on the previous one's revision. (Saving to the user's
+ * computer is the Save button: a download.)
+ */
+function save() {
+  saving = saving.then(async () => {
+    const lex = state.lex;
+    if (!lex || !lex.dirty || !state.langId) return;
+    setStatus("Keeping…");
+    const body = lex.serialize();
+    lex.markSaved(); // changes made meanwhile mark it dirty again
+    try {
+      state.rev = await storage.save(state.langId, body, state.rev);
+      const name = lex.getProperty("name");
+      if (typeof name === "string" && name) state.name = name;
+      $("#file-name").textContent = state.name;
+      refreshUndo();
+      updateSaveButton();
+      if (!lex.dirty) setStatus("Kept in this browser", "ok");
+    } catch (e) {
+      lex.dirty = true;
+      if (e instanceof ConflictError) {
+        setStatus("Not kept", "error");
+        showBanner(`${state.name} was changed in another tab or window since this page loaded it.`, [
+          ["Load that version (discard my changes)", load],
+          ["Keep my version", () => { state.rev = e.rev; hideBanner(); save(); }],
+        ]);
+      } else {
+        setStatus(`Not kept: ${errorText(e)}`, "error");
+      }
+    }
+  });
+  return saving;
+}
+
+/** The Save button shows a dot when there are changes not yet saved to the user's computer. */
+function updateSaveButton() {
+  const btn = $("#save-btn");
+  btn.disabled = !state.lex;
+  $("#menu-save").disabled = !state.lex;
+  $("#menu-duplicate").disabled = !state.lex;
+  const pending = Boolean(state.lex) && state.downloadedRev !== state.rev;
+  btn.classList.toggle("pending", pending);
+  btn.title = !state.lex ? "" : pending
+    ? (state.downloadedRev === null ? "Never saved to your computer: download it as a .zip" : "Changed since you last saved it to your computer: download it as a .zip")
+    : "Saved to your computer (download it again as a .zip)";
+}
+
+window.addEventListener("beforeunload", (ev) => {
+  if (state.lex?.dirty || classes.isDirty() || posEditor.isDirty() || spellingEditor.isDirty() || formState() !== formSnapshot) ev.preventDefault();
+});
+
+function setStatus(text, kind = "") {
+  const el = $("#save-status");
+  el.textContent = text;
+  el.className = `status ${kind}`;
+}
+
+function showBanner(text, actions = []) {
+  const b = $("#banner");
+  b.removeAttribute("style");
+  fill(b, h("span", {}, text), ...actions.map(([label, fn]) => h("button", { onclick: fn }, label)));
+  b.hidden = false;
+}
+
+function hideBanner() {
+  $("#banner").hidden = true;
+}
+
+// ---- tabs ------------------------------------------------------------------
+
+function showTab(tab) {
+  if (tab === state.tab) return renderTab();
+  if (state.tab === "pos" && posEditor.isDirty()) {
+    if (!confirm("Discard the changes to this part of speech?")) return;
+    posEditor.discard();
+  }
+  if (tab === "edit" && !syncEditor()) return;
+  if (state.tab && state.tab !== "search") state.lastTab = state.tab;
+  if (tab !== "search") $("#search").value = "";
+  state.tab = tab;
+  // Menu entries that jump to a part of a page (File › New…) are actions, not places: only their menu is highlighted.
+  // The lexeme page has two modes, viewing ("words") and editing ("edit"), under one heading.
+  for (const b of document.querySelectorAll("#tabs [data-tab]")) b.classList.toggle("active", (b.dataset.tab === tab || (b.dataset.tab === "words" && tab === "edit")) && !b.dataset.section);
+  for (const m of document.querySelectorAll("#tabs .menu")) m.querySelector(".menu-head").classList.toggle("active", Boolean(m.querySelector(`[data-tab="${tab}"]`)));
+  for (const sec of document.querySelectorAll("main > section")) sec.hidden = !sec.dataset.tabs.split(" ").includes(tab);
+  $("#word-detail").hidden = tab !== "words";
+  $("#word-editor").hidden = tab !== "edit";
+  renderWordList();
+  renderTab();
+}
+
+for (const b of document.querySelectorAll("#tabs [data-tab]")) b.addEventListener("click", () => { b.blur(); showTab(b.dataset.tab); });
+$("#menu-save").addEventListener("click", (e) => { e.currentTarget.blur(); fileManager.saveZip(); });
+$("#menu-duplicate").addEventListener("click", (e) => { e.currentTarget.blur(); fileManager.duplicate(); });
+$("#save-btn").addEventListener("click", () => fileManager.saveZip());
+$("#file-name").addEventListener("click", () => showTab("open"));
+for (const b of document.querySelectorAll("#tabs .menu-head")) b.addEventListener("click", () => showTab(b.dataset.first));
+
+function renderAll() {
+  const lex = state.lex;
+  $("#summary").textContent = lex
+    ? `${plural(lex.words.length, "lexeme")} · ${plural(lex.patternNames.length, "class", "classes")}`
+    : "";
+  fillPosLists();
+  fillPatternSelect();
+  fillFilterChoices();
+  renderWordList();
+  renderTab();
+}
+
+function renderTab() {
+  // Pages that work without an open language.
+  if (state.tab === "open") return fileManager.renderOpen($("#tab-open"));
+  if (state.tab === "new") return fileManager.renderNew($("#tab-new"));
+  if (state.tab === "import") return fileManager.renderImport($("#tab-import"));
+  if (state.tab === "history" && state.langId) return renderHistory();
+  if (!state.lex) {
+    for (const id of ["#word-detail", "#collision-result", "#info-output", "#search-result", "#form-preview", "#spelling-result"]) fill($(id));
+    $("#stats-output").textContent = "";
+    return;
+  }
+  if (state.tab === "words") renderWordDetail();
+  else if (state.tab === "edit") renderPreview();
+  else if (state.tab === "classes") classes.render();
+  else if (state.tab === "pos") posEditor.render();
+  else if (state.tab === "search") renderSearch();
+  else if (state.tab === "spelling") { spellingEditor.render($("#spelling-rules")); renderSpelling(); }
+  else if (state.tab === "history") renderHistory();
+  else if (state.tab === "collisions") renderCollisions();
+  else if (state.tab === "stats") renderStats();
+  else if (state.tab === "info") renderInfo();
+  else if (state.tab === "alphabet") fileManager.renderAlphabet($("#tab-alphabet"));
+}
+
+function goToWord(id) {
+  state.selectedId = id;
+  showTab("words");
+  renderWordList();
+  document.querySelector("#word-list li.selected")?.scrollIntoView({ block: "nearest" });
+}
+
+const wordLink = (id, label) => h("a", { class: "word-link", onclick: () => goToWord(id) }, label);
+
+// ---- paradigm table --------------------------------------------------------
+
+/**
+ * Every cell of a paradigm, as a grid (one feature down the rows, the rest across
+ * the columns) or as a list, with a filter per feature.
+ * @param pattern CompiledPattern
+ * @param cells ParadigmCell[]
+ * @param clashes Map<cell key, string[]>: forms in this cell that other words also have
+ */
+function paradigmView(pattern, cells, clashes = new Map(), opts = {}) {
+  /** In the editor, clicking a form opens the cell editor (for the cell the form belongs to). */
+  const clickable = (cell) => (opts.onCell ? { onclick: (e) => opts.onCell(cell, e.currentTarget), tabindex: 0, onkeydown: (e) => { if (e.key === "Enter") opts.onCell(cell, e.currentTarget); } } : {});
+  let f = state.filters.get(pattern.name);
+  if (!f) state.filters.set(pattern.name, (f = { values: new Map(), row: null }));
+  const filters = f;
+  const order = pattern.order;
+  const box = h("div");
+
+  const cellInfo = (c) => {
+    const clash = clashes.get(c.canonical);
+    const cls = [c.merged ? "merged" : c.status, clash ? "collides" : ""].join(" ");
+    const text = c.forms.length ? c.forms.join(" / ") : "—";
+    const notes = [c.key];
+    if (c.merged) notes.push(`duplicate form of ${c.canonical}`);
+    else if (c.status === "override") notes.push("non-standard form");
+    else if (c.status === "missing") notes.push("no form");
+    if (clash) notes.push(`identical to: ${clash.join("; ")}`);
+    const spelling = c.forms.flatMap((f) => state.lex.orthography.check(f).map((p) => (c.forms.length > 1 ? `${f}: ${p.message}` : p.message)));
+    notes.push(...spelling);
+    return { clash, cls: spelling.length ? `${cls} misspelled` : cls, text, notes };
+  };
+
+  const listView = (shown) => {
+    const rows = shown.map((c) => {
+      const { clash, cls, text, notes } = cellInfo(c);
+      const note = c.merged
+        ? h("span", {}, "duplicate form of ", h("code", {}, c.canonical))
+        : c.status === "override" ? h("span", { class: "tag warn" }, "non-standard form")
+        : c.status === "missing" ? h("span", { class: "muted" }, "no form")
+        : null;
+      return h("tr", { class: cls },
+        h("td", { class: "mono" }, c.key),
+        h("td", { class: opts.onCell ? "form editable" : "form", ...tip(c.forms, notes), ...clickable(c) }, text),
+        h("td", {}, note, clash ? h("span", { class: "tag bad", "data-notes": clash.join("\n") }, "identical form") : null));
+    });
+    return h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Cell"), h("th", {}, "Form"), h("th", {}, ""))), h("tbody", {}, rows));
+  };
+
+  const tableView = (shown, rowFeat) => {
+    // Features fixed by a filter don't need a column of their own.
+    const colFeats = order.filter((x) => x !== rowFeat && !filters.values.get(x));
+    const rowVals = rowFeat ? pattern.space.get(rowFeat).values.filter((v) => shown.some((c) => c.values[rowFeat] === v)) : [];
+    if (shown.some((c) => rowFeat && c.values[rowFeat] === undefined)) rowVals.push(undefined);
+    if (!rowFeat) rowVals.push(undefined);
+    // Columns: each combination of the other features, in paradigm order.
+    const cols = [];
+    const seen = new Set();
+    for (const c of shown) {
+      const combo = colFeats.map((x) => c.values[x]);
+      const k = combo.join("\u0000");
+      if (!seen.has(k)) { seen.add(k); cols.push({ combo, k }); }
+    }
+    const grid = new Map(shown.map((c) => [`${rowFeat ? c.values[rowFeat] ?? "" : ""}\u0001${colFeats.map((x) => c.values[x]).join("\u0000")}`, c]));
+
+    const head = colFeats.length
+      ? colFeats.map((feat, level) => {
+          const ths = [h("th", { class: "axis" }, feat)];
+          for (let i = 0; i < cols.length;) {
+            let j = i + 1;
+            const prefix = (col) => col.combo.slice(0, level + 1).join("\u0000");
+            while (j < cols.length && prefix(cols[j]) === prefix(cols[i])) j++;
+            ths.push(h("th", { colSpan: j - i, class: j - i > 3 ? "colhead wide" : "colhead" }, cols[i].combo[level] ?? ""));
+            i = j;
+          }
+          return h("tr", {}, ths);
+        })
+      : [h("tr", {}, h("th", { class: "axis" }, ""), h("th", { class: "colhead" }, "Form"))];
+    // A merged form is one cell spanning every slot it fills, when those slots form a
+    // rectangle in the grid. Only declared merges are joined, never accidental look-alikes.
+    const matrix = rowVals.map((rv) => cols.map((col) => grid.get(`${rv ?? ""}\u0001${col.k}`) ?? null));
+    const covered = matrix.map((row) => row.map(() => false));
+    const same = (r, c, key) => !covered[r][c] && matrix[r][c]?.canonical === key;
+    const body = matrix.map((row, r) => {
+      const tds = [];
+      row.forEach((cell, c) => {
+        if (covered[r][c]) return;
+        if (!cell) { tds.push(h("td", { class: "na", "data-notes": "no such cell" })); return; }
+        const key = cell.canonical;
+        let w = 1;
+        while (c + w < row.length && same(r, c + w, key)) w++;
+        let ht = 1;
+        while (r + ht < matrix.length && Array.from({ length: w }, (_, k) => c + k).every((k) => same(r + ht, k, key))) ht++;
+        const members = [];
+        for (let i = r; i < r + ht; i++) for (let k = c; k < c + w; k++) { covered[i][k] = true; members.push(matrix[i][k]); }
+        const source = members.find((m) => !m.merged);   // the cell the others take their form from
+        const span = { colSpan: w, rowSpan: ht };
+        const { cls, text, notes } = cellInfo(source ?? cell);
+        // Every cell the span covers, then the notes (non-standard, no form, identical to …).
+        const joined = members.length > 1
+          ? [...members.map((m) => m.key), ...notes.slice(1)]
+          : notes;
+        tds.push(h("td", { ...span, class: `form ${cls}${members.length > 1 ? " span" : ""}${opts.onCell ? " editable" : ""}`, ...tip((source ?? cell).forms, joined), ...clickable(source ?? cell) }, text));
+      });
+      return h("tr", {}, h("th", { class: "rowhead" }, rowVals[r] ?? "—"), tds);
+    });
+    return h("table", { class: "grid" }, h("thead", {}, head), h("tbody", {}, body));
+  };
+
+  const draw = () => {
+    // Ignore filters naming a feature or value this paradigm no longer has (after a grammar change).
+    const active = [...filters.values].filter(([feat, v]) => v && order.includes(feat) && pattern.space.get(feat).values.includes(v));
+    const shown = cells.filter((c) => active.every(([feat, v]) => c.values[feat] === v));
+    const layout = state.layout;
+    // Default rows: the feature with the most values (the last one on a tie), which keeps tables tall rather than wide.
+    const widest = order.reduce((best, f) => (pattern.space.get(f).values.length >= pattern.space.get(best).values.length ? f : best), order[0]);
+    let rowFeat = order.includes(filters.row) ? filters.row : widest;
+
+    const toolbar = h("div", { class: "toolbar" });
+    toolbar.append(h("div", { class: "segmented" },
+      ["table", "list"].map((v) => h("button", {
+        type: "button", class: layout === v ? "active" : "",
+        onclick: () => { state.layout = v; localStorage.setItem("paradigmLayout", v); draw(); },
+      }, v === "table" ? "Table" : "List"))));
+    if (layout === "table" && order.length > 1) {
+      const sel = h("select", { onchange: (ev) => { filters.row = ev.target.value; draw(); } },
+        order.map((x) => h("option", { value: x }, x)));
+      sel.value = rowFeat;
+      toolbar.append(h("label", {}, "Rows", sel));
+    }
+    if (order.length > 1) {
+      for (const feat of order) {
+        const sel = h("select", { onchange: (ev) => { filters.values.set(feat, ev.target.value); draw(); } },
+          h("option", { value: "" }, "any"), pattern.space.get(feat).values.map((v) => h("option", { value: v }, v)));
+        sel.value = active.some(([x]) => x === feat) ? filters.values.get(feat) : "";
+        toolbar.append(h("label", {}, feat, sel));
+      }
+    }
+    toolbar.append(
+      h("span", { class: "muted" }, `${shown.length} of ${plural(cells.length, "form")}`));
+
+    const legend = h("p", { class: "legend muted" },
+      h("span", { class: "sw override" }, "non-standard form"),
+      h("span", { class: "sw merged" }, "duplicate form"),
+      h("span", { class: "sw collides" }, "identical form"),
+      state.lex.orthography.hasAlphabet ? h("span", { class: "sw misspelled" }, "spelling problem") : null,
+      h("span", {}, "— no form"));
+    const hint = h("p", { class: "hint hover-hint" }, state.lex.orthography.hasAlphabet
+      ? "Hover over a form for its pronunciation, grammatical categories and any problems."
+      : "Hover over a form for its grammatical categories and any problems.");
+    fill(box, toolbar,
+      h("div", { class: "table-wrap" }, layout === "table" ? tableView(shown, rowFeat) : listView(shown)),
+      layout === "table" ? legend : null,
+      hint);
+  };
+  draw();
+  return box;
+}
+
+/** cell key -> labels of the other words that also have one of its forms. */
+function clashesFromCollisions(collisions, isMine) {
+  const out = new Map();
+  for (const c of collisions) {
+    const others = [...new Set(c.occurrences.filter((o) => !isMine(o)).map((o) => `${o.word} [${o.cell}]`))];
+    if (!others.length) continue;
+    for (const o of c.occurrences.filter(isMine)) out.set(o.cell, [...(out.get(o.cell) ?? []), ...others]);
+  }
+  return out;
+}
+
+// ---- words tab -------------------------------------------------------------
+
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+/** Sort a list of words by the chosen order; ties fall back to stem, then gloss. */
+function sortWords(words, by) {
+  const byStem = (a, b) => collator.compare(a.stem, b.stem) || collator.compare(a.gloss ?? "", b.gloss ?? "");
+  if (by === "added") return words;
+  if (by === "pos") return [...words].sort((a, b) => collator.compare(a.pos, b.pos) || byStem(a, b));
+  if (by === "class") return [...words].sort((a, b) => collator.compare(a.pattern, b.pattern) || byStem(a, b));
+  return [...words].sort(byStem);
+}
+
+/** Words passing the text box (stem, gloss) and the advanced filters. */
+function filteredWords() {
+  const lex = state.lex;
+  const q = lex.key($("#word-search").value.trim());
+  const pos = $("#filter-pos").value;
+  const cls = $("#filter-class").value;
+  const nonstandard = $("#filter-nonstandard").checked;
+  const identical = $("#filter-identical").checked && new Set(lex.findCollisions().flatMap((c) => c.occurrences.map((o) => o.wordId)));
+  const misspelled = $("#filter-spelling").checked && new Set(lex.spellingProblems().map((p) => p.wordId));
+  const active = [pos, cls, nonstandard, identical, misspelled].filter(Boolean).length;
+  $("#word-advanced summary").textContent = active ? `Advanced filters (${active})` : "Advanced filters";
+  return lex.words.filter((w) =>
+    (!q || [w.stem, w.gloss ?? ""].some((x) => lex.key(x).includes(q))) &&
+    (!pos || w.pos === pos) &&
+    (!cls || w.pattern === cls) &&
+    (!nonstandard || Object.keys(w.def.overrides ?? {}).length > 0) &&
+    (!identical || identical.has(w.id)) &&
+    (!misspelled || misspelled.has(w.id)));
+}
+
+function renderWordList() {
+  const ul = $("#word-list");
+  const lex = state.lex;
+  if (!lex) return fill(ul);
+  const words = sortWords(filteredWords(), $("#word-sort").value);
+  if (!words.length) {
+    return fill(ul, h("li", { class: "empty" }, lex.words.length ? "No matching lexemes" : "No lexemes yet. Use “New lexeme”."));
+  }
+  const current = state.tab === "edit" ? state.editingId : state.selectedId;
+  fill(ul, ...words.map((w) => h("li", {
+    class: w.id === current ? "selected" : "",
+    onclick: () => selectWord(w.id),
+    "data-notes": w.def.note || undefined,
+  }, h("span", {}, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null),
+     h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))));
+}
+
+/** Choices for the advanced filters; the class list follows the chosen part of speech. */
+function fillFilterChoices() {
+  const lex = state.lex;
+  if (!lex) return;
+  const posSel = $("#filter-pos");
+  const clsSel = $("#filter-class");
+  const keepPos = posSel.value;
+  const keepCls = clsSel.value;
+  const poses = Object.keys(lex.toJSON().paradigms ?? {});
+  fill(posSel, h("option", { value: "" }, "any"), poses.map((p) => h("option", { value: p }, p)));
+  posSel.value = poses.includes(keepPos) ? keepPos : "";
+  const classes = lex.patternNames.filter((n) => !posSel.value || lex.getPattern(n).pos === posSel.value);
+  fill(clsSel, h("option", { value: "" }, "any"), classes.map((n) => h("option", { value: n }, n)));
+  clsSel.value = classes.includes(keepCls) ? keepCls : "";
+}
+
+for (const id of ["#filter-pos", "#filter-class", "#filter-nonstandard", "#filter-identical", "#filter-spelling"]) {
+  $(id).addEventListener("change", () => { if (id === "#filter-pos") fillFilterChoices(); renderWordList(); });
+}
+$("#filter-clear").addEventListener("click", () => {
+  $("#filter-pos").value = "";
+  $("#filter-class").value = "";
+  for (const id of ["#filter-nonstandard", "#filter-identical", "#filter-spelling"]) $(id).checked = false;
+  fillFilterChoices();
+  renderWordList();
+});
+$("#word-sort").value = localStorage.getItem("wordSort") ?? "az";
+$("#word-sort").addEventListener("change", () => { localStorage.setItem("wordSort", $("#word-sort").value); renderWordList(); });
+
+$("#word-search").addEventListener("input", renderWordList);
+
+/** Clicking a word in the list: show its forms, or (in the editor) load it for editing. */
+function selectWord(id) {
+  if (state.tab === "edit") {
+    // Picking another lexeme while editing: leave the editor (if the changes may go) and show it.
+    if (id === state.editingId || !confirmDiscardWord()) return;
+    state.selectedId = id;
+    resetForm();
+    showTab("words");
+  } else {
+    state.selectedId = id;
+    renderWordDetail();
+  }
+  renderWordList();
+}
+
+$("#word-new").addEventListener("click", () => {
+  if (state.tab === "edit" && !confirmDiscardWord()) return;
+  state.selectedId = null;
+  resetForm();
+  if (state.tab === "edit") { renderWordList(); renderPreview(); } else showTab("edit");
+  form.elements.stem.focus();
+});
+
+function renderWordDetail() {
+  const box = $("#word-detail");
+  const lex = state.lex;
+  const w = state.selectedId === null ? undefined : lex.getWord(state.selectedId);
+  if (!w) return fill(box, h("p", { class: "muted" }, "Select a lexeme to see its forms."));
+  const pattern = lex.getPattern(w.pattern);
+  const cells = lex.paradigm(w.id);
+  const collisions = lex.findCollisions().filter((c) => c.occurrences.some((o) => o.wordId === w.id));
+  const clashes = clashesFromCollisions(collisions, (o) => o.wordId === w.id);
+
+  const props = [["Part of speech", w.pos], ["Class", h("a", { class: "word-link", onclick: () => { showTab("classes"); classes.open(w.pattern); } }, w.pattern)]];
+  const ov = Object.entries(w.def.overrides ?? {}), mg = formatMerges(w.def.merge), st = Object.entries(w.def.stems ?? {});
+  if (ov.length) props.push(["Non-standard forms", ov.map(([spec, v]) => `${describeSpec(spec)} → ${v === null ? "no form" : [].concat(v).join(" / ")}`).join("\n")]);
+  if (mg.length) props.push(["Special merges", specToRows(w.def.merge).map(describeRow).join("\n")]);
+  for (const [f, v] of Object.entries(lex.intrinsicValues(w.id))) props.push([f, v]);
+  if (w.def.note) props.push(["Note", w.def.note]);
+  if (st.length) props.push(["Stems", st.map(([k, v]) => `${k}: ${v}`).join("\n")]);
+  for (const [k, v] of Object.entries(w.def)) {
+    if (!["stem", "pos", "pattern", "gloss", "overrides", "merge", "stems", "intrinsic", "note"].includes(k) && typeof v === "string") props.push([k, v]);
+  }
+
+  fill(box,
+    h("div", { class: "word-head" },
+      h("h2", {}, w.stem),
+      lex.orthography.hasAlphabet ? h("span", { class: "ipa muted" }, lex.orthography.transcribe(w.stem).ipa) : null,
+      w.gloss ? h("span", { class: "muted" }, `“${w.gloss}”`) : null,
+      h("div", { class: "buttons" },
+        h("button", { onclick: () => showTab("edit") }, "Edit"),
+        h("button", { class: "danger", onclick: () => removeWord(w) }, "Remove"))),
+    h("dl", { class: "props" }, props.map(([k, v]) => [h("dt", {}, k), h("dd", { style: "white-space: pre-wrap" }, v)])),
+    collisions.length
+      ? h("div", { class: "msg warn" }, `${plural(collisions.length, "form")} of this lexeme ${collisions.length === 1 ? "is" : "are"} identical to another lexeme's form (marked “identical form”; hover for details).`)
+      : null,
+    spellingNote(cells),
+    paradigmView(pattern, cells, clashes),
+  );
+}
+
+/** A warning when some of these cells' forms break the spelling rules. */
+function spellingNote(cells) {
+  const bad = cells.filter((c) => !c.merged && c.forms.some((f) => state.lex.orthography.check(f).length)).length;
+  if (!bad) return null;
+  return h("div", { class: "msg warn" }, `${plural(bad, "form")} ${bad === 1 ? "breaks" : "break"} the spelling rules (wavy underline; hover for details).`);
+}
+
+function removeWord(w) {
+  if (!confirm(`Remove ${w.label}?`)) return;
+  state.lex.removeWord(w.id);
+  if (state.editingId === w.id) resetForm();
+  state.selectedId = null;
+  save();
+  renderAll();
+}
+
+// ---- add / edit tab --------------------------------------------------------
+
+const form = $("#word-form");
+
+function fillPosLists() {
+  const lex = state.lex;
+  const pos = new Set();
+  if (lex) {
+    const data = lex.toJSON();
+    Object.keys(data.paradigms ?? {}).forEach((p) => pos.add(p));
+    lex.patternNames.forEach((n) => { const p = lex.getPattern(n).pos; if (p) pos.add(p); });
+    lex.words.forEach((w) => pos.add(w.pos));
+  }
+  const sorted = [...pos].sort();
+  fill($("#pos-list"), ...sorted.map((p) => h("option", { value: p })));
+  const statsPos = $("#stats-pos");
+  const keep = statsPos.value;
+  fill(statsPos, h("option", { value: "" }, "all"), ...sorted.map((p) => h("option", { value: p }, p)));
+  statsPos.value = sorted.includes(keep) ? keep : "";
+}
+
+function fillPatternSelect() {
+  const sel = form.elements.pattern;
+  const keep = sel.value;
+  const lex = state.lex;
+  const names = lex ? lex.patternNames : [];
+  fill(sel,
+    h("option", { value: "" }, names.length ? "Choose…" : "No patterns in this file"),
+    names.map((n) => {
+      const p = lex.getPattern(n);
+      return h("option", { value: n }, `${n}  (${p.pos ?? "any part of speech"}, ${plural(p.cells.length, "form")})`);
+    }));
+  sel.value = names.includes(keep) ? keep : "";
+}
+
+form.elements.pattern.addEventListener("change", () => {
+  const p = state.lex?.getPattern(form.elements.pattern.value);
+  if (p?.pos) form.elements.pos.value = p.pos;
+  updateStemHint();
+  renderPreview();
+});
+
+/** The non-standard-forms hint, with an example spec from the chosen class's own features. */
+/** Non-standard forms and stems being edited: { spec: forms | null } and { stem name: stem }. */
+let overridesDraft = {};
+let stemsDraft = {};
+
+/** "number=sg|case=nom" -> "number sg, case nom"; a bare form name stays as it is. */
+const describeSpec = (spec) => (spec.includes("=")
+  ? spec.split("|").map((p) => p.replace("=", " ").replace(/,/g, " or ")).join(", ")
+  : spec);
+
+/** The list of non-standard forms in the editor. */
+function renderOverrideList() {
+  const box = $("#lexeme-overrides");
+  const entries = Object.entries(overridesDraft);
+  fill(box, entries.length
+    ? h("ul", { class: "override-list" }, entries.map(([spec, value]) => h("li", {},
+        h("span", { class: "muted" }, describeSpec(spec)), " → ",
+        value === null ? h("em", { class: "muted" }, "no form") : h("strong", {}, [].concat(value).join(" / ")),
+        h("button", { type: "button", class: "link-button", title: "Back to the regular form", onclick: () => { delete overridesDraft[spec]; renderOverrideList(); renderPreviewSoon(); } }, "×"))))
+    : h("p", { class: "muted small" }, "None."));
+}
+
+/** One field per stem the class uses; empty means "derived by the class's rule". */
+function renderStemFields() {
+  const box = $("#lexeme-stems");
+  const p = state.lex?.getPattern(form.elements.pattern.value);
+  const names = p ? [...p.stemNames] : [];
+  if (!names.length) return fill(box, h("p", { class: "muted small" }, p ? "This class uses only the stem itself." : "Choose an inflection class first."));
+  const stem = form.elements.stem.value.trim();
+  let derived = {};
+  try { derived = stem ? p.deriveStems(stem) : {}; } catch { derived = {}; }
+  fill(box, h("div", { class: "toolbar" }, names.map((n) => h("label", {}, n,
+    h("input", {
+      class: "short", value: stemsDraft[n] ?? "", placeholder: derived[n] ? `${derived[n]} (derived)` : "derived",
+      oninput: (e) => { stemsDraft[n] = e.target.value; renderPreviewSoon(); },
+    })))));
+}
+
+/** The small panel for one cell's form, opened by clicking it in the editor's forms table. */
+const cellPanel = h("div", { id: "cell-panel", hidden: true });
+document.body.append(cellPanel);
+function closeCellEditor() { cellPanel.hidden = true; }
+/** A spec as feature -> values; a bare form name (whole-form classes) as form -> [name]. */
+function specMap(spec) {
+  if (!spec.includes("=")) return new Map([["form", [spec]]]);
+  return new Map(spec.split("|").map((p) => {
+    const eq = p.indexOf("=");
+    return [p.slice(0, eq).trim(), p.slice(eq + 1).split(",").map((v) => v.trim())];
+  }));
+}
+
+/** The cell's values, from its key ("number=sg|case=acc"). */
+const cellValues = (key) => Object.fromEntries([...specMap(key)].map(([f, v]) => [f, v[0]]));
+
+/** The non-standard-form entry naming exactly this cell (features in any order), and broader ones covering it. */
+function overridesFor(key) {
+  const values = cellValues(key);
+  const n = Object.keys(values).length;
+  let exact;
+  const broader = [];
+  for (const spec of Object.keys(overridesDraft)) {
+    const m = specMap(spec);
+    const covers = [...m].every(([f, vs]) => vs.includes(values[f]));
+    if (!covers) continue;
+    if (m.size === n && [...m.values()].every((vs) => vs.length === 1)) exact = spec;
+    else broader.push(spec);
+  }
+  return { exact, broader };
+}
+
+function openCellEditor(cell, anchor) {
+  const found = overridesFor(cell.canonical);       // a merged form is edited where it comes from
+  const key = found.exact ?? cell.canonical;
+  const current = found.exact !== undefined ? overridesDraft[found.exact] : undefined;
+  const input = h("input", {
+    value: current === undefined || current === null ? "" : [].concat(current).join(", "),
+    placeholder: cell.status === "regular" ? cell.forms.join(", ") : "",
+  });
+  const apply = (value) => {
+    if (value === undefined) delete overridesDraft[key];
+    else overridesDraft[key] = value;
+    $("#irregular").open = true;
+    closeCellEditor();
+    renderOverrideList();
+    renderPreview();
+  };
+  const setForm = () => {
+    const forms = input.value.split(",").map((x) => x.trim()).filter(Boolean);
+    if (!forms.length) return apply(undefined);
+    apply(forms.length === 1 ? forms[0] : forms);
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); setForm(); } if (e.key === "Escape") closeCellEditor(); });
+  fill(cellPanel,
+    h("div", { class: "cell-panel-title" }, describeSpec(cell.canonical)),
+    found.broader.length
+      ? h("p", { class: "hint" }, `Also covered by ${found.broader.map((sp) => `“${describeSpec(sp)} → ${overridesDraft[sp] === null ? "no form" : [].concat(overridesDraft[sp]).join(" / ")}”`).join(", ")}; a form set here takes precedence for this cell.`)
+      : null,
+    h("label", {}, "Form (several: separate with commas)", input),
+    h("div", { class: "buttons" },
+      h("button", { type: "button", class: "primary", onclick: setForm }, "Set"),
+      h("button", { type: "button", onclick: () => apply(null) }, "No form"),
+      current !== undefined ? h("button", { type: "button", onclick: () => apply(undefined) }, "Regular") : null,
+      h("button", { type: "button", onclick: closeCellEditor }, "Cancel")));
+  cellPanel.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = cellPanel.getBoundingClientRect().width;
+  cellPanel.style.left = `${Math.min(r.left, window.innerWidth - w - 12) + window.scrollX}px`;
+  cellPanel.style.top = `${r.bottom + 6 + window.scrollY}px`;
+  input.focus();
+  input.select();
+}
+document.addEventListener("mousedown", (e) => { if (!cellPanel.hidden && !cellPanel.contains(e.target) && !e.target.closest?.("td.editable")) closeCellEditor(); });
+
+/** Special merges and intrinsic values in the lexeme form; depend on the chosen class. */
+let lexemeMergeRows = [];
+let lexemeIntrinsic = {};
+function renderLexemeExtras() {
+  const lex = state.lex;
+  const p = lex?.getPattern(form.elements.pattern.value);
+  const pos = form.elements.pos.value.trim() || p?.pos;
+  // Intrinsic features: the part of speech's, plus any the class doesn't inflect for.
+  const box = $("#lexeme-intrinsic");
+  for (const s of box.querySelectorAll("select")) if (s.value) lexemeIntrinsic[s.dataset.feature] = s.value; else delete lexemeIntrinsic[s.dataset.feature];
+  const features = lex && pos ? lex.intrinsicFeaturesOf(pos, p) : [];
+  fill(box, features.length ? h("div", { class: "toolbar intrinsic-fields" }, features.map((f) => {
+    const dflt = p?.intrinsicDefaults?.[f];
+    const sel = h("select", { "data-feature": f, onchange: () => renderPreviewSoon() },
+      h("option", { value: "" }, dflt ? `${dflt} (class default)` : "—"), lex.space.get(f).values.map((v) => h("option", { value: v }, v)));
+    sel.value = lexemeIntrinsic[f] ?? "";
+    return h("label", {}, f, sel);
+  })) : null);
+  // Special merges, with the class's merges for reference.
+  const features2 = p && p.kind === "slots" ? p.order.filter((f) => !p.uninflected.has(f)).map((f) => ({ name: f, values: p.space.get(f).values })) : [];
+  const inherited = p ? [...p.merges].filter(([f]) => !p.uninflected.has(f)).flatMap(([f, table]) => [...table].flatMap(([from, rule]) => rule.options.map((o) =>
+    describeRow({ feature: f, from, to: o.to, when: o.when ? [...o.when].map(([wf, vals]) => [wf, [...vals]]) : [] })))) : [];
+  fill($("#lexeme-merges"), features2.length
+    ? mergeEditor({ h, fill }, { features: features2, rows: lexemeMergeRows, inherited, inheritedTitle: `Its class (${p.name}) merges:`, allowOwnForm: true, onChange: () => renderPreviewSoon() })
+    : h("p", { class: "muted small" }, "Choose an inflection class first."));
+}
+const renderPreviewSoon = () => { clearTimeout(previewTimer); previewTimer = setTimeout(renderPreview, 150); };
+
+function updateStemHint() {
+  renderLexemeExtras();
+  renderOverrideList();
+  renderStemFields();
+}
+
+let previewTimer;
+form.addEventListener("input", (ev) => {
+  if (ev.target.name === "force") return;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(renderPreview, 150);
+});
+
+/** The word definition the form describes. Throws DictionaryError on bad syntax. */
+function formDef() {
+  const el = form.elements;
+  // Keep any fields of the word that the form doesn't show (notes, tags, …).
+  const original = state.editingId !== null ? state.lex.getWord(state.editingId)?.def ?? {} : {};
+  const { stem: _s, pos: _p, pattern: _t, gloss: _g, overrides: _o, merge: _m, stems: _st, intrinsic: _i, note: _n, ...extra } = original;
+  const def = { stem: el.stem.value.trim(), pos: el.pos.value.trim(), pattern: el.pattern.value, ...extra };
+  if (el.gloss.value.trim()) def.gloss = el.gloss.value.trim();
+  if (el.note.value.trim()) def.note = el.note.value.trim();
+  const intrinsic = Object.fromEntries([...document.querySelectorAll("#lexeme-intrinsic select")].filter((s) => s.value).map((s) => [s.dataset.feature, s.value]));
+  if (Object.keys(intrinsic).length) def.intrinsic = intrinsic;
+  if (Object.keys(overridesDraft).length) def.overrides = { ...overridesDraft };
+  const merge = rowsToSpec(lexemeMergeRows);
+  if (merge) def.merge = merge;
+  const usable = state.lex.getPattern(def.pattern)?.stemNames ?? new Set();
+  const stems = Object.fromEntries(Object.entries(stemsDraft).filter(([k, v]) => usable.has(k) && v.trim()).map(([k, v]) => [k, v.trim()]));
+  if (Object.keys(stems).length) def.stems = stems;
+  return def;
+}
+
+/** Collisions of the form's word with words other than the one being edited. */
+function formCollisions(def) {
+  const editing = state.editingId;
+  return state.lex.checkWord(def)
+    .filter((c) => c.occurrences.some((o) => o.wordId !== -1 && o.wordId !== editing))
+    .map((c) => ({ ...c, occurrences: c.occurrences.filter((o) => o.wordId !== editing) }));
+}
+
+function renderPreview() {
+  const lex = state.lex;
+  const problems = $("#form-problems");
+  const preview = $("#form-preview");
+  const forceRow = $("#force-row");
+  forceRow.hidden = true;
+  fill(problems);
+  if (!lex) return;
+  const el = form.elements;
+  if (!el.stem.value.trim() || !el.pattern.value || !el.pos.value.trim()) {
+    fill(preview, h("p", { class: "muted" }, "Fill in a stem, pattern and part of speech to see the forms."));
+    return;
+  }
+  let def, cells, collisions;
+  try {
+    def = formDef();
+    cells = lex.preview(def);
+    collisions = formCollisions(def);
+  } catch (e) {
+    fill(problems, h("div", { class: "msg error" }, errorText(e)));
+    fill(preview);
+    return;
+  }
+  if (collisions.length) {
+    const groups = groupCollisions(collisions);
+    // When editing, forms already shared before this edit need no new confirmation.
+    const before = new Map(state.editingId === null ? [] : lex.findCollisions()
+      .filter((c) => c.occurrences.some((o) => o.wordId === state.editingId))
+      .map((c) => [c.key, new Set(c.occurrences.map((o) => o.wordId))]));
+    const added = collisions.filter((c) => c.occurrences.some((o) => o.wordId !== -1 && !before.get(c.key)?.has(o.wordId)));
+    fill(problems, h("div", { class: "msg warn" },
+      `${plural(collisions.length, "identical form")} with other lexemes${added.length < collisions.length ? ` (${added.length} new)` : ""}:\n`,
+      groups.map((g) => `  ${g.words.join(" ↔ ")}: ${g.collisions.slice(0, 6).map((c) => c.occurrences[0].surface).join(", ")}${g.collisions.length > 6 ? ", …" : ""}\n`)));
+    forceRow.hidden = added.length === 0;
+  }
+  const clashes = clashesFromCollisions(collisions, (o) => o.wordId === -1);
+  fill(preview, spellingNote(cells), paradigmView(lex.getPattern(def.pattern), cells, clashes, { onCell: openCellEditor }));
+}
+
+form.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const lex = state.lex;
+  if (!lex) return;
+  const allowCollisions = form.elements.force.checked;
+  try {
+    const def = formDef();
+    let id;
+    if (state.editingId !== null) {
+      lex.updateWord(state.editingId, def, { allowCollisions });
+      id = state.editingId;
+    } else {
+      id = lex.addWord(def, { allowCollisions }).id;
+    }
+    // Back to the read-only view of the saved lexeme.
+    state.selectedId = id;
+    resetForm();
+    closeCellEditor();
+    save();
+    renderAll();
+    showTab("words");
+  } catch (e) {
+    const text = e instanceof CollisionError
+      ? "Some of its forms are identical to other lexemes' forms. Tick the box below to save it anyway."
+      : errorText(e);
+    fill($("#form-problems"), h("div", { class: "msg error" }, text));
+    if (e instanceof CollisionError) $("#force-row").hidden = false;
+  }
+});
+
+// The editor is "dirty" when the form differs from the word (or empty form) it was loaded with.
+let formSnapshot = "";
+const formState = () => JSON.stringify([
+  [...form.elements].filter((e) => e.name && e.name !== "force").map((e) => e.value),
+  [...document.querySelectorAll("#lexeme-intrinsic select")].map((s) => s.value),
+  rowsToSpec(lexemeMergeRows) ?? null,
+  overridesDraft,
+  stemsDraft,
+]);
+const confirmDiscardWord = () => formState() === formSnapshot || confirm("Discard your changes to this lexeme?");
+
+/** Entering the editor: load the word selected in the list, or start a new one. */
+function syncEditor() {
+  if (state.selectedId === state.editingId) return true;
+  if (!confirmDiscardWord()) return false;
+  if (state.selectedId !== null && state.lex?.getWord(state.selectedId)) loadWordIntoForm(state.selectedId);
+  else resetForm();
+  return true;
+}
+
+function loadWordIntoForm(id) {
+  const w = state.lex.getWord(id);
+  if (!w) return resetForm();
+  state.editingId = id;
+  const el = form.elements;
+  el.stem.value = w.stem;
+  el.pattern.value = w.pattern;
+  el.pos.value = w.pos;
+  el.gloss.value = w.gloss ?? "";
+  overridesDraft = { ...(w.def.overrides ?? {}) };
+  stemsDraft = { ...(w.def.stems ?? {}) };
+  el.note.value = w.def.note ?? "";
+  lexemeMergeRows = specToRows(w.def.merge);
+  lexemeIntrinsic = { ...(w.def.intrinsic ?? {}) };
+  el.force.checked = false;
+  $("#irregular").open = Boolean(Object.keys(overridesDraft).length || lexemeMergeRows.length || Object.keys(stemsDraft).length);
+  renderLexemeExtras();
+  $("#form-title").textContent = `Editing ${w.label}`;
+  $("#form-submit").textContent = "Save changes";
+  $("#form-delete").hidden = false;
+  fill($("#form-problems"));
+  $("#force-row").hidden = true;
+  updateStemHint();
+  formSnapshot = formState();
+}
+
+function resetForm() {
+  state.editingId = null;
+  form.reset();
+  lexemeMergeRows = [];
+  lexemeIntrinsic = {};
+  overridesDraft = {};
+  stemsDraft = {};
+  $("#irregular").open = false;
+  $("#form-title").textContent = "New lexeme";
+  $("#form-submit").textContent = "Add lexeme";
+  $("#form-delete").hidden = true;
+  fill($("#form-problems"));
+  $("#force-row").hidden = true;
+  updateStemHint();
+  formSnapshot = formState();
+}
+
+/** Cancel: drop the changes and go back to viewing the lexeme (or nothing, for a new one). */
+$("#form-revert").addEventListener("click", () => {
+  if (!confirmDiscardWord()) return;
+  closeCellEditor();
+  resetForm();
+  showTab("words");
+});
+$("#form-delete").addEventListener("click", () => {
+  const w = state.editingId !== null && state.lex.getWord(state.editingId);
+  if (w) removeWord(w);
+});
+
+// ---- search ----------------------------------------------------------------
+
+let searchTimer;
+$("#search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    if ($("#search").value.trim()) showTab("search");
+    else if (state.tab === "search") showTab(state.lastTab || "words");
+  }, 120);
+});
+$("#search").addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  ev.target.value = "";
+  if (state.tab === "search") showTab(state.lastTab || "words");
+});
+
+/** Words whose stem or gloss contains the text, and forms that are or start with it. */
+function renderSearch() {
+  const out = $("#search-result");
+  const lex = state.lex;
+  const q = $("#search").value.trim();
+  if (!q) return fill(out);
+  const k = lex.key(q);
+  const words = lex.words.filter((w) => [w.stem, w.gloss ?? ""].some((x) => lex.key(x).includes(k)));
+  const exact = lex.lookup(q);
+  const more = [];
+  const LIMIT = 200;
+  outer: for (const w of lex.words) {
+    const cells = lex.paradigm(w.id);
+    for (const c of cells) {
+      if (c.merged) continue;
+      for (const f of c.forms) {
+        const fk = lex.key(f);
+        if (fk === k || !fk.startsWith(k)) continue;
+        more.push({ wordId: w.id, word: w.label, cell: c.key, surface: f, alsoFills: cells.filter((x) => x.merged && x.canonical === c.key).map((x) => x.key) });
+        if (more.length >= LIMIT) break outer;
+      }
+    }
+  }
+  const formRows = (occs) => occs.map((o) => h("tr", {},
+    h("td", { class: "form", ...tip([o.surface]) }, o.surface),
+    h("td", {}, wordLink(o.wordId, o.word)),
+    h("td", { class: "mono" }, o.cell),
+    h("td", { class: "mono muted", style: "white-space: pre-wrap" }, o.alsoFills.join("\n"))));
+  fill(out,
+    h("h3", {}, `Lexemes (${words.length})`),
+    words.length
+      ? h("ul", { class: "list search-words" }, words.map((w) => h("li", { onclick: () => goToWord(w.id) },
+          h("span", {}, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null),
+          h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))))
+      : h("p", { class: "muted" }, "No stem or gloss contains it."),
+    h("h3", {}, `Forms (${exact.length + more.length}${more.length >= LIMIT ? "+" : ""})`),
+    exact.length + more.length
+      ? h("table", {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Cell"), h("th", {}, "Also fills (merged)"))),
+          h("tbody", {}, formRows(exact), formRows(more)))
+      : h("p", { class: "muted" }, `No form is or starts with “${q}”.`));
+}
+
+// ---- collisions ------------------------------------------------------------
+
+function renderCollisions() {
+  const lex = state.lex;
+  const collisions = lex.findCollisions();
+  const out = $("#collision-result");
+  if (!collisions.length) return fill(out, h("div", { class: "msg ok" }, `No collisions among ${plural(lex.words.length, "lexeme")}: no two lexemes share a form.`));
+  const groups = groupCollisions(collisions);
+  fill(out,
+    h("p", {}, `${plural(collisions.length, "identical form")} across different lexemes, in ${plural(groups.length, "group")}. Duplicate forms within one lexeme are never counted; these are accidental look-alikes.`),
+    groups.map((g) => h("details", { class: "group" },
+      h("summary", {}, h("strong", {}, g.words.join(" ↔ ")), h("span", { class: "muted" }, ` — ${plural(g.collisions.length, "form")}`)),
+      h("div", {}, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Cell"))),
+        h("tbody", {}, g.collisions.flatMap((c) => c.occurrences.map((o, i) => h("tr", {},
+          i === 0 ? h("td", { class: "form", ...tip([o.surface]) }, o.surface) : h("td"),
+          h("td", {}, wordLink(o.wordId, o.word)),
+          h("td", { class: "mono" }, o.cell))))))))));
+}
+
+// ---- spelling ----------------------------------------------------------------
+
+function renderSpelling() {
+  const lex = state.lex;
+  const out = $("#spelling-result");
+  if (!lex.orthography.hasAlphabet) {
+    $(".spelling-list-head").hidden = true;
+    return fill(out);
+  }
+  $(".spelling-list-head").hidden = false;
+  const found = lex.spellingProblems();
+  if (!found.length) return fill(out, h("div", { class: "msg ok" }, `Every form of ${plural(lex.words.length, "lexeme")} follows the spelling rules.`));
+  const byMessage = new Map();
+  for (const f of found) for (const p of f.problems) byMessage.set(p.message, [...(byMessage.get(p.message) ?? []), f]);
+  const groups = [...byMessage].sort((a, b) => b[1].length - a[1].length);
+  fill(out,
+    h("p", {}, `${plural(found.length, "form")} of ${plural(new Set(found.map((f) => f.wordId)).size, "lexeme")} break the spelling rules.`),
+    groups.map(([message, forms]) => h("details", { class: "group" },
+      h("summary", {}, h("strong", {}, message), h("span", { class: "muted" }, ` — ${plural(forms.length, "form")} of ${[...new Set(forms.map((f) => f.word))].map((w) => w.split(" (")[0]).join(", ")}`)),
+      h("div", {}, h("table", {},
+        h("thead", {}, h("tr", {}, h("th", {}, "Form"), h("th", {}, "Lexeme"), h("th", {}, "Categories"))),
+        h("tbody", {}, forms.map((f) => h("tr", {},
+          h("td", { class: "form misspelled", ...tip([f.surface], f.problems.map((p) => p.message)) }, f.surface),
+          h("td", {}, wordLink(f.wordId, f.word)),
+          h("td", { class: "mono" }, f.cell)))))))));
+}
+
+// ---- history and undo ----------------------------------------------------------
+
+/** Whether leaving now would lose drafts; asks first. */
+function confirmLoseDrafts(action) {
+  const drafts = [classes.isDirty() && "a class", posEditor.isDirty() && "a part of speech", spellingEditor.isDirty() && "the spelling rules", formState() !== formSnapshot && "a lexeme"].filter(Boolean);
+  return !drafts.length || confirm(`${action} discards your unsaved changes to ${drafts.join(" and ")}. Continue?`);
+}
+
+/** Saved versions of the open language, newest first, with what each changed. `full` parses them all (History page). */
+async function fetchHistory(full = false) {
+  if (!state.langId) return { versions: [], undo: null };
+  const raw = await storage.versions(state.langId);
+  const parse = (v) => { try { return JSON.parse(v.text); } catch { return null; } };
+  const parsed = raw.map((v, i) => (full || i < 2 ? parse(v) : undefined));
+  const versions = raw.map((v, i) => ({
+    id: v.id, time: v.time, ...(v.restoredFrom ? { restoredFrom: v.restoredFrom } : {}),
+    words: parsed[i]?.words?.length ?? null,
+    classes: parsed[i]?.patterns ? Object.keys(parsed[i].patterns).length : null,
+    changes: parsed[i] === undefined ? [] : !parsed[i] ? ["(unreadable)"] : i + 1 < raw.length ? describeChanges(parsed[i + 1] ?? { patterns: {}, words: [] }, parsed[i]) : ["first version"],
+    current: i === 0,
+  }));
+  return { versions, undo: undoTarget(versions)?.id ?? null, texts: new Map(raw.map((v) => [v.id, v.text])) };
+}
+
+/** Enable Undo when there is a version to go back to, with what it would undo as a tooltip. */
+async function refreshUndo() {
+  const btn = $("#undo-btn");
+  try {
+    const data = await fetchHistory();
+    state.history = data;
+    btn.disabled = !data.undo;
+    const head = data.versions[0];
+    btn.title = data.undo && head ? `Undo: ${head.changes.join("; ")}` : "Nothing to undo";
+  } catch {
+    btn.disabled = true;
+  }
+}
+
+async function restoreVersion(id, label) {
+  if (!confirmLoseDrafts(label)) return;
+  await saving; // let any pending save finish first
+  const text = state.history?.texts?.get(id) ?? (await storage.versions(state.langId)).find((v) => v.id === id)?.text;
+  if (text === undefined) return setStatus("That version is gone", "error");
+  try {
+    Lexicon.fromJSON(text); // an old version must still load
+    state.rev = await storage.save(state.langId, text, state.rev, { restoredFrom: id });
+  } catch (e) {
+    if (e instanceof ConflictError) return showBanner(`${state.name} was changed in another tab or window. Reload before restoring.`, [["Reload", load]]);
+    return setStatus(`Not restored: ${errorText(e)}`, "error");
+  }
+  classes.reset();
+  posEditor.reset();
+  await load();
+  setStatus(label === "Undo" ? "Undone" : "Restored", "ok");
+  if (state.tab === "history") renderHistory();
+}
+
+$("#undo-btn").addEventListener("click", () => {
+  const target = state.history?.undo;
+  if (target) restoreVersion(target, "Undo");
+});
+$("#history-btn").addEventListener("click", () => showTab("history"));
+
+const when = (iso) => {
+  const d = new Date(iso);
+  const mins = Math.round((Date.now() - d.getTime()) / 60000);
+  const rel = mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 1440)} d ago`;
+  return `${d.toLocaleString()} (${rel})`;
+};
+
+async function renderHistory() {
+  const out = $("#history-result");
+  let data;
+  try {
+    data = await fetchHistory(true);
+  } catch (e) {
+    return fill(out, h("div", { class: "msg error" }, `Can't read the history: ${errorText(e)}`));
+  }
+  state.history = data;
+  const byId = new Map(data.versions.map((v) => [v.id, v]));
+  fill(out,
+    h("div", { class: "word-head" },
+      h("h2", {}, "History"),
+      h("div", { class: "buttons" }, h("button", { disabled: !data.undo, onclick: () => restoreVersion(data.undo, "Undo") }, "Undo last change"))),
+    h("p", { class: "muted" }, `Every change is kept as a version (the newest 300), in this browser with the language. Restoring a version keeps it as a new version, so it can be undone too. Include the history when you save the .zip to take it with you.`),
+    data.versions.length
+      ? h("table", { class: "history" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Saved"), h("th", {}, "Changes"), h("th", {}, "Lexemes"), h("th", {}, "Classes"), h("th", {}))),
+          h("tbody", {}, data.versions.map((v) => h("tr", { class: v.current ? "current" : "" },
+            h("td", {}, when(v.time), v.current ? h("span", { class: "tag" }, "current") : null),
+            h("td", {},
+              v.restoredFrom ? h("div", { class: "muted small" }, `restored the version from ${byId.has(v.restoredFrom) ? new Date(byId.get(v.restoredFrom).time).toLocaleString() : "an older save"}`) : null,
+              h("ul", { class: "changes" }, v.changes.map((c) => h("li", {}, c)))),
+            h("td", {}, v.words ?? "?"),
+            h("td", {}, v.classes ?? "?"),
+            h("td", {}, v.current ? null : h("button", { onclick: () => restoreVersion(v.id, "Restoring this version") }, "Restore"))))))
+      : h("p", { class: "muted" }, "No saved versions yet."));
+}
+
+// ---- statistics ------------------------------------------------------------
+
+for (const id of ["#stats-source", "#stats-pos", "#stats-top"]) $(id).addEventListener("change", renderStats);
+
+function renderStats() {
+  const out = $("#stats-output");
+  const top = Number($("#stats-top").value);
+  try {
+    const s = statistics(state.lex, {
+      source: $("#stats-source").value,
+      pos: $("#stats-pos").value || undefined,
+      top: Number.isInteger(top) && top > 0 ? top : undefined,
+    });
+    out.textContent = formatStatistics(s);
+  } catch (e) {
+    out.textContent = errorText(e);
+  }
+}
+
+// ---- language info ---------------------------------------------------------
+
+function renderInfo() {
+  const lex = state.lex;
+  const data = lex.toJSON();
+  const spec = (s) => (typeof s === "string" ? s : JSON.stringify(s));
+  const parts = [];
+  const features = Object.entries(data.features ?? {});
+  if (features.length) {
+    parts.push(h("h3", {}, "Features"), h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Feature"), h("th", {}, "Values"), h("th", {}, "Only when"))),
+      h("tbody", {}, features.map(([name, f]) => h("tr", {},
+        h("td", { class: "mono" }, name), h("td", {}, f.values.join(" · ")),
+        h("td", { class: "mono muted" }, f.applies_when ? spec(f.applies_when) : ""))))));
+  }
+  const paradigms = Object.entries(data.paradigms ?? {});
+  if (paradigms.length) {
+    parts.push(h("h3", {}, "Paradigms"), h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Part of speech"), h("th", {}, "Features, in order"))),
+      h("tbody", {}, paradigms.map(([pos, order]) => h("tr", {}, h("td", {}, pos), h("td", { class: "mono" }, order.join(" › ")))))));
+  }
+  const merges = formatMerges(data.merge);
+  if (merges.length) parts.push(h("h3", {}, "Language-wide merges"), h("p", { class: "mono" }, merges.join("   ")));
+  parts.push(h("h3", {}, "Patterns"), lex.patternNames.length ? h("table", {},
+    h("thead", {}, h("tr", {}, ["Inflection class", "Part of speech", "Style", "Based on", "Forms", "Lexemes", "Description"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, lex.patternNames.map((n) => {
+      const p = lex.getPattern(n);
+      const def = data.patterns[n];
+      return h("tr", {},
+        h("td", { class: "mono" }, n), h("td", {}, p.pos ?? "any"), h("td", {}, p.kind),
+        h("td", { class: "mono" }, def.extends ?? ""), h("td", {}, p.cells.length),
+        h("td", {}, lex.words.filter((w) => w.pattern === n).length),
+        h("td", { class: "muted" }, def.description ?? ""));
+    }))) : h("p", { class: "muted" }, "No patterns. Patterns are defined in the JSON file itself (see the README)."));
+  const details = h("div", { class: "details" });
+  fileManager.renderDetails(details);
+  fill($("#info-output"), h("h2", {}, "Overview"), details, ...parts);
+}
+
+// ---- classes ---------------------------------------------------------------
+
+const classes = createClassEditor({
+  state, h, fill, plural, errorText, paradigmView, save, renderAll, goToWord, CollisionError, groupCollisions,
+});
+
+const fileManager = createFileManager({
+  state, h, fill, plural, errorText, Lexicon, parseAlphabet, packLanguage, unpackLanguage, slug, save, renderAll, setStatus,
+  go: (tab) => showTab(tab),
+  openLanguage: (id, message) => openLanguage(id, message),
+  flush: () => saving,
+  afterDownload: () => { state.downloadedRev = state.rev; updateSaveButton(); setStatus("Saved to your computer", "ok"); if (state.tab === "open") fileManager.renderOpen($("#tab-open")); },
+});
+
+const spellingEditor = createSpellingEditor({ state, h, fill, plural, errorText, save, renderAll, Orthography, BUILT_IN_CLASSES });
+
+/** Switch to another language kept in this browser (null: none), after any pending save, if no drafts would be lost. */
+async function openLanguage(id, message) {
+  if (id !== state.langId && !confirmLoseDrafts("Opening another language")) return;
+  await saving;
+  state.langId = id;
+  state.selectedId = null;
+  const url = new URL(location.href);
+  if (id) {
+    localStorage.setItem("lastLanguage", id);
+    url.searchParams.set("lang", id);
+  } else {
+    localStorage.removeItem("lastLanguage");
+    url.searchParams.delete("lang");
+  }
+  history.replaceState(null, "", url);
+  await load();
+  if (state.lex) showTab(state.lex.words.length ? "words" : "pos");
+  if (message) setStatus(message, "ok");
+}
+
+const posEditor = createPosEditor({
+  state, h, fill, plural, errorText, paradigmView, save, grammar, Lexicon, CollisionError, groupCollisions,
+  openClass: (name) => { showTab("classes"); classes.open(name); },
+  /** After features or parts of speech change: drafts and filters elsewhere may name things that are gone. */
+  afterGrammarChange: () => {
+    classes.reset();
+    state.filters.clear();
+    if (state.editingId !== null) loadWordIntoForm(state.editingId);
+    renderAll();
+  },
+});
+
+// ---- start -----------------------------------------------------------------
+
+/** Which language to open: the address (?lang=), else the last one used here, else none (the File page). */
+async function start() {
+  const fromUrl = new URL(location.href).searchParams.get("lang");
+  const last = localStorage.getItem("lastLanguage");
+  const known = new Set((await storage.list()).map((l) => l.id));
+  state.langId = [fromUrl, last].find((id) => id && known.has(id)) ?? null;
+  showTab(state.langId ? "words" : "open");
+  await load();
+}
+
+start().catch((e) => showBanner(`Can't open this browser's storage: ${errorText(e)}. (Private windows may not allow it.)`, [["Retry", start]]));
+
+// ---- tooltip: pronunciation and notes on hover ----------------------------------
+
+const tooltip = h("div", { id: "tooltip", hidden: true });
+document.body.append(tooltip);
+
+document.addEventListener("mouseover", (ev) => {
+  const el = ev.target instanceof Element ? ev.target.closest("[data-ipa], [data-notes]") : null;
+  if (!el) { tooltip.hidden = true; return; }
+  const ipa = el.dataset.ipa ? JSON.parse(el.dataset.ipa) : [];
+  fill(tooltip,
+    ipa.map(([form, pron]) => h("div", { class: "tip-ipa" }, ipa.length > 1 ? h("span", { class: "tip-form" }, form) : null, pron)),
+    el.dataset.notes ? h("div", { class: "tip-notes" }, el.dataset.notes) : null);
+  tooltip.hidden = false;
+  const r = el.getBoundingClientRect();
+  const t = tooltip.getBoundingClientRect();
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), window.innerWidth - t.width - 8);
+  const below = r.bottom + 6 + t.height < window.innerHeight;
+  tooltip.style.left = `${left + window.scrollX}px`;
+  tooltip.style.top = `${(below ? r.bottom + 6 : r.top - t.height - 6) + window.scrollY}px`;
+});
+document.addEventListener("scroll", () => { tooltip.hidden = true; }, true);

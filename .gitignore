@@ -1,0 +1,23 @@
+*
+!.gitignore
+
+!README.md
+
+# The program: what it takes to build it and run its tests.
+# (Everything else stays out, including features.md, language.md, linguistics.md,
+# the working language in language/, node_modules/ and dist/.)
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!src/*.ts
+!src/node/
+!src/node/*.ts
+!web/
+!web/*
+!test/
+!test/lexicon.test.ts
+!test/fixtures/
+!test/fixtures/language.json
+!examples/
+!examples/stress.json

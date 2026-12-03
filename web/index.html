@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lingbat</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Lingbat <span id="file-name"></span></h1>
+    <span id="summary"></span>
+    <input id="search" type="search" placeholder="Search lexemes and forms…" autocomplete="off">
+    <span id="save-status" class="status"></span>
+    <button id="save-btn" type="button" disabled>Save</button>
+    <button id="undo-btn" type="button" disabled>Undo</button>
+    <button id="history-btn" type="button">History</button>
+  </header>
+
+  <div id="banner" hidden></div>
+
+  <nav id="tabs">
+    <div class="menu">
+      <button class="menu-head" data-first="open">File</button>
+      <div class="menu-items">
+        <button data-tab="open">Open…</button>
+        <button data-tab="new">New language…</button>
+        <button data-tab="import">Import…</button>
+        <hr>
+        <button id="menu-save" type="button">Save (.zip)</button>
+        <button id="menu-duplicate" type="button">Duplicate</button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="menu-head" data-first="info">Language</button>
+      <div class="menu-items">
+        <button data-tab="info">Overview</button>
+        <button data-tab="collisions">Collisions</button>
+        <button data-tab="stats">Statistics</button>
+      </div>
+    </div>
+    <button data-tab="alphabet">Alphabet</button>
+    <button data-tab="spelling">Spelling</button>
+    <button data-tab="pos">Parts of Speech</button>
+    <button data-tab="classes">Inflection Classes</button>
+    <button data-tab="words">Lexemes</button>
+  </nav>
+
+  <main>
+    <!-- Words: forms and editor share the word list -->
+    <section id="tab-words" class="tab" data-tabs="words edit">
+      <div class="split">
+        <aside>
+          <button id="word-new" type="button">New lexeme</button>
+          <div class="list-tools">
+            <input id="word-search" type="search" placeholder="Filter by stem or gloss…">
+            <label class="sort-label">Sort
+            <select id="word-sort">
+              <option value="az">A–Z</option>
+              <option value="pos">Part of speech</option>
+              <option value="class">Inflection class</option>
+              <option value="added">Order added</option>
+            </select>
+            </label>
+          </div>
+          <details id="word-advanced" class="advanced">
+            <summary>Advanced filters</summary>
+            <label>Part of speech <select id="filter-pos"></select></label>
+            <label>Inflection class <select id="filter-class"></select></label>
+            <label class="inline"><input type="checkbox" id="filter-nonstandard"> Has non-standard forms</label>
+            <label class="inline"><input type="checkbox" id="filter-identical"> Has identical forms</label>
+            <label class="inline"><input type="checkbox" id="filter-spelling"> Has spelling problems</label>
+            <button type="button" id="filter-clear">Clear filters</button>
+          </details>
+          <ul id="word-list" class="list"></ul>
+        </aside>
+        <div>
+          <div id="word-detail"><p class="muted">Select a lexeme to see its forms.</p></div>
+          <div id="word-editor" hidden>
+            <div class="split-even">
+              <form id="word-form" autocomplete="off">
+                <div class="word-head">
+                  <h2 id="form-title">New lexeme</h2>
+                  <div class="buttons">
+                    <button type="submit" id="form-submit" class="primary">Add lexeme</button>
+                    <button type="button" id="form-revert">Cancel</button>
+                    <button type="button" id="form-delete" class="danger" hidden>Delete</button>
+                  </div>
+                </div>
+                <label>Stem <input name="stem" required></label>
+                <label>Inflection class <select name="pattern" required></select></label>
+                <label>Part of speech <input name="pos" list="pos-list" required></label>
+                <datalist id="pos-list"></datalist>
+                <label>Gloss <input name="gloss" placeholder="optional: tells homographs apart"></label>
+                <div id="lexeme-intrinsic"></div>
+                <label>Note <textarea name="note" rows="2" placeholder="optional: shown when the lexeme is hovered"></textarea></label>
+                <details id="irregular">
+                  <summary>Irregularities</summary>
+                  <div class="label-like">Non-standard forms <span class="hint">click a form in the table to change it</span></div>
+                  <div id="lexeme-overrides"></div>
+                  <div class="label-like">Special merges <span class="hint">for this lexeme only; they replace its class's merge for the same value</span></div>
+                  <div id="lexeme-merges"></div>
+                  <div class="label-like">Stems <span class="hint">empty: derived from the stem by the class's rule</span></div>
+                  <div id="lexeme-stems"></div>
+                </details>
+                <div id="form-problems"></div>
+                <label class="inline" id="force-row" hidden><input type="checkbox" name="force"> Save even though some forms are identical to other lexemes' forms</label>
+              </form>
+              <div>
+                <h3>Forms</h3>
+                <p class="hint">Click a form to give it a non-standard form, or none.</p>
+                <div id="form-preview"><p class="muted">Fill in a stem and class to see the forms.</p></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Inflection classes -->
+    <section id="tab-classes" class="tab" data-tabs="classes" hidden>
+      <div class="split">
+        <aside>
+          <button id="class-new" type="button">New class</button>
+          <div class="list-tools">
+            <input id="class-search" type="search" placeholder="Filter by name…">
+          </div>
+          <div class="list-tools">
+            <label class="sort-label">Sort
+              <select id="class-sort">
+                <option value="az">A–Z</option>
+                <option value="pos">A–Z within part of speech</option>
+              </select>
+            </label>
+          </div>
+          <details id="class-pos-filter" class="checklist">
+            <summary>All parts of speech</summary>
+            <div class="checklist-items"></div>
+          </details>
+          <ul id="class-list" class="list"></ul>
+        </aside>
+        <div id="class-editor"></div>
+      </div>
+    </section>
+
+    <!-- Parts of speech -->
+    <section id="tab-pos" class="tab" data-tabs="pos" hidden>
+      <div class="split">
+        <aside>
+          <button id="pos-new" type="button">New part of speech</button>
+          <ul id="pos-list-side" class="list"></ul>
+        </aside>
+        <div id="pos-editor"></div>
+      </div>
+    </section>
+
+    <!-- Spelling -->
+    <section id="tab-spelling" class="tab" data-tabs="spelling" hidden>
+      <div id="spelling-rules"></div>
+      <h2 class="spelling-list-head">Forms that break the rules</h2>
+      <div id="spelling-result"></div>
+    </section>
+
+    <!-- Files -->
+    <section id="tab-open" class="tab" data-tabs="open" hidden></section>
+    <section id="tab-new" class="tab" data-tabs="new" hidden></section>
+    <section id="tab-import" class="tab" data-tabs="import" hidden></section>
+    <section id="tab-alphabet" class="tab" data-tabs="alphabet" hidden></section>
+
+    <!-- History -->
+    <section id="tab-history" class="tab" data-tabs="history" hidden>
+      <div id="history-result"></div>
+    </section>
+
+    <!-- Search results -->
+    <section id="tab-search" class="tab" data-tabs="search" hidden>
+      <div id="search-result"></div>
+    </section>
+
+    <!-- Collisions -->
+    <section id="tab-collisions" class="tab" data-tabs="collisions" hidden>
+      <div id="collision-result"></div>
+    </section>
+
+    <!-- Stats -->
+    <section id="tab-stats" class="tab" data-tabs="stats" hidden>
+      <div class="toolbar">
+        <label>Count <select id="stats-source"><option value="stems">stems</option><option value="forms">all forms</option></select></label>
+        <label>Part of speech <select id="stats-pos"></select></label>
+        <label>Top <input id="stats-top" type="number" min="1" value="15"></label>
+      </div>
+      <pre id="stats-output"></pre>
+    </section>
+
+    <!-- Info -->
+    <section id="tab-info" class="tab" data-tabs="info" hidden>
+      <div id="info-output"></div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

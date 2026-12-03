@@ -1,0 +1,31 @@
+{
+  "name": "lingbat",
+  "version": "2.0.0",
+  "description": "JSON dictionary of inflected words: feature-based paradigms, merges, collision checks and statistics",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "lingbat": "dist/node/cli.js",
+    "lingbat-web": "dist/node/web.js"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./node": "./dist/node/store.js"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "lingbat": "node src/node/cli.ts",
+    "web": "node src/node/web.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --test test/*.test.ts",
+    "site": "node src/node/site.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.8.0"
+  }
+}

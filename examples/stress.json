@@ -1,0 +1,551 @@
+{
+  "format_version": 2,
+  "description": "Test language: not a design. Built to exercise every feature of the program (conditional features, combined and prefix slots, merges at every level, stems, variants, whole-form classes, alphabet rules). Its collisions and spelling problems are deliberate.",
+  "orthography": {
+    "stress": "latin",
+    "graphemes": {
+      "p": {
+        "ipa": "p",
+        "class": "consonant"
+      },
+      "t": {
+        "ipa": "t",
+        "class": "consonant"
+      },
+      "k": {
+        "ipa": "k",
+        "class": "consonant"
+      },
+      "kk": {
+        "ipa": "kː",
+        "class": "consonant"
+      },
+      "ț": {
+        "ipa": "tʲ",
+        "class": "consonant"
+      },
+      "m": {
+        "ipa": "m",
+        "class": "consonant"
+      },
+      "n": {
+        "ipa": "n",
+        "class": "consonant"
+      },
+      "ng": {
+        "ipa": "ŋ",
+        "class": "consonant"
+      },
+      "s": {
+        "ipa": "s",
+        "class": "consonant"
+      },
+      "z": {
+        "ipa": "z",
+        "class": "consonant"
+      },
+      "l": {
+        "ipa": "l",
+        "class": "consonant"
+      },
+      "r": {
+        "ipa": "ɾ",
+        "class": "consonant"
+      },
+      "v": {
+        "ipa": "v",
+        "class": "consonant"
+      },
+      "d": {
+        "ipa": "d",
+        "class": "consonant"
+      },
+      "h": {
+        "ipa": "h",
+        "class": "consonant"
+      },
+      "a": {
+        "ipa": "ɑ",
+        "class": "vowel"
+      },
+      "á": {
+        "ipa": "ɑː",
+        "class": "vowel"
+      },
+      "à": {
+        "ipa": "hɑ",
+        "class": "vowel"
+      },
+      "e": {
+        "ipa": "e",
+        "class": "vowel"
+      },
+      "i": {
+        "ipa": "i",
+        "class": "vowel"
+      },
+      "o": {
+        "ipa": "o",
+        "class": "vowel"
+      },
+      "u": {
+        "ipa": "u",
+        "class": "vowel"
+      },
+      "ɛ": {
+        "ipa": "ɛ",
+        "class": "vowel"
+      },
+      "æ": {
+        "ipa": "æ",
+        "class": "vowel"
+      },
+      "ai": {
+        "ipa": "ai̯",
+        "class": "vowel"
+      }
+    },
+    "letter_classes": {
+      "weak consonant": {
+        "class": "consonant",
+        "spelling": "\\u0326"
+      },
+      "weak vowel": {
+        "class": "vowel",
+        "graphemes": [
+          "ɛ"
+        ]
+      },
+      "semiweak vowel": {
+        "class": "vowel",
+        "graphemes": [
+          "æ"
+        ]
+      },
+      "breathing vowel": {
+        "class": "vowel",
+        "sound": "^h"
+      }
+    },
+    "spelling_rules": [
+      {
+        "letters": "weak consonant",
+        "followed_by": "vowel"
+      },
+      {
+        "letters": [
+          "weak vowel",
+          "semiweak vowel"
+        ],
+        "never": "final"
+      },
+      {
+        "letters": "weak vowel",
+        "not_preceded_by": "weak consonant"
+      },
+      {
+        "letters": "breathing vowel",
+        "only": "initial"
+      },
+      {
+        "letters": {
+          "graphemes": [
+            "h"
+          ]
+        },
+        "only": "medial"
+      }
+    ]
+  },
+  "features": {
+    "tense": {
+      "values": [
+        "pres",
+        "past",
+        "fut"
+      ]
+    },
+    "person": {
+      "values": [
+        "1",
+        "2",
+        "3"
+      ]
+    },
+    "gender": {
+      "values": [
+        "m",
+        "f"
+      ]
+    },
+    "number": {
+      "values": [
+        "sg",
+        "du",
+        "pl"
+      ]
+    },
+    "clusivity": {
+      "values": [
+        "incl",
+        "excl"
+      ],
+      "applies_when": "person=1|number=du,pl"
+    },
+    "case": {
+      "values": [
+        "nom",
+        "acc",
+        "gen",
+        "loc"
+      ]
+    }
+  },
+  "paradigms": {
+    "noun": [
+      "number",
+      "case"
+    ],
+    "adjective": [
+      "gender",
+      "number",
+      "case"
+    ],
+    "verb": [
+      "tense",
+      "person",
+      "number",
+      "clusivity"
+    ]
+  },
+  "merge": {
+    "tense": {
+      "fut": "pres"
+    }
+  },
+  "patterns": {
+    "noun_a": {
+      "pos": "noun",
+      "inherent": {
+        "gender": "m"
+      },
+      "description": "Base noun class. Phonology: an e between consonants at a boundary; one vowel dropped where two meet.",
+      "slots": [
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "du": "ka",
+            "pl": "ri"
+          }
+        },
+        {
+          "name": "case",
+          "features": [
+            "case"
+          ],
+          "affix": {
+            "nom": "",
+            "acc": "n",
+            "gen": "s",
+            "loc": "ta"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "([^aeiouáɛæ+])\\+([^aeiouáɛæ+])(?=\\+|$)",
+          "replace": "$1+e$2"
+        },
+        {
+          "match": "([aeiouáɛæ])\\+[aeiouáɛæ]",
+          "replace": "$1+"
+        }
+      ]
+    },
+    "noun_b": {
+      "extends": "noun_a",
+      "inherent": {
+        "gender": "f"
+      },
+      "description": "Dual = plural.",
+      "merge": {
+        "number": {
+          "du": "pl"
+        }
+      }
+    },
+    "noun_c": {
+      "extends": "noun_b",
+      "description": "Oblique stem (a -> e) in the genitive and locative; genitive -z.",
+      "stems": {
+        "oblique": [
+          {
+            "match": "a$",
+            "replace": "e"
+          }
+        ]
+      },
+      "stem_selection": [
+        {
+          "when": "case=gen,loc",
+          "stem": "oblique"
+        }
+      ],
+      "affix_overrides": {
+        "case": {
+          "gen": "z"
+        }
+      }
+    },
+    "noun_d": {
+      "extends": "noun_a",
+      "description": "Two accusatives (variants).",
+      "affix_overrides": {
+        "case": {
+          "acc": [
+            "n",
+            "m"
+          ]
+        }
+      }
+    },
+    "adj_a": {
+      "pos": "adjective",
+      "description": "Gender, number and case suffixes; the default slot names.",
+      "slots": [
+        {
+          "features": [
+            "gender"
+          ],
+          "affix": {
+            "m": "",
+            "f": "a"
+          }
+        },
+        {
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "*": "ri"
+          }
+        },
+        {
+          "features": [
+            "case"
+          ],
+          "affix": {
+            "nom": "",
+            "acc": "n",
+            "gen": "s",
+            "loc": "ta"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "([aeiouáɛæ])\\+[aeiouáɛæ]",
+          "replace": "$1+"
+        }
+      ]
+    },
+    "verb_a": {
+      "pos": "verb",
+      "description": "Person/number/clusivity prefix (one combined slot), tense suffix. Future = present (language-wide merge).",
+      "slots": [
+        {
+          "name": "agreement",
+          "features": [
+            "person",
+            "number",
+            "clusivity"
+          ],
+          "position": "prefix",
+          "affix": {
+            "1.sg": "ma",
+            "1.du.incl": "nta",
+            "1.du.excl": "mka",
+            "1.pl.incl": "nti",
+            "1.pl.excl": "mki",
+            "2.sg": "sa",
+            "2.du": "ska",
+            "2.pl": "sri",
+            "3.sg": "",
+            "3.du": "ka",
+            "3.pl": "ri"
+          }
+        },
+        {
+          "name": "tense",
+          "features": [
+            "tense"
+          ],
+          "affix": {
+            "pres": "",
+            "past": "ta",
+            "fut": "su"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "([aeiouáɛæ])\\+[aeiouáɛæ]",
+          "replace": "$1+"
+        }
+      ]
+    },
+    "verb_b": {
+      "extends": "verb_a",
+      "description": "Cancels the language-wide merge: a real future, in -nu.",
+      "merge": {
+        "tense": {
+          "fut": null
+        }
+      },
+      "affix_overrides": {
+        "tense": {
+          "fut": "nu"
+        }
+      }
+    },
+    "adverb": {
+      "pos": "adverb",
+      "description": "Whole forms by rule (the older, Python-style class).",
+      "forms": {
+        "base": "",
+        "comparative": [
+          {
+            "match": "a$",
+            "replace": "ai"
+          },
+          "o"
+        ]
+      }
+    }
+  },
+  "words": [
+    {
+      "stem": "tal",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "stone",
+      "overrides": {
+        "case=gen|number=sg": [
+          "tals",
+          "talsi"
+        ],
+        "case=loc|number=pl": null
+      },
+      "notes": "kept on save"
+    },
+    {
+      "stem": "talka",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "pebble"
+    },
+    {
+      "stem": "mira",
+      "pos": "noun",
+      "pattern": "noun_b",
+      "gloss": "river"
+    },
+    {
+      "stem": "mira",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "mirror"
+    },
+    {
+      "stem": "dana",
+      "pos": "noun",
+      "pattern": "noun_c",
+      "gloss": "house"
+    },
+    {
+      "stem": "vesa",
+      "pos": "noun",
+      "pattern": "noun_c",
+      "gloss": "bird",
+      "stems": {
+        "oblique": "vis"
+      }
+    },
+    {
+      "stem": "lom",
+      "pos": "noun",
+      "pattern": "noun_b",
+      "gloss": "rain",
+      "merge": {
+        "number": {
+          "du": null
+        }
+      }
+    },
+    {
+      "stem": "kono",
+      "pos": "noun",
+      "pattern": "noun_d",
+      "gloss": "seed",
+      "inherent": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "ața",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "night"
+    },
+    {
+      "stem": "ngalo",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "song"
+    },
+    {
+      "stem": "hapo",
+      "pos": "noun",
+      "pattern": "noun_a",
+      "gloss": "misspelled on purpose"
+    },
+    {
+      "stem": "kal",
+      "pos": "adjective",
+      "pattern": "adj_a",
+      "gloss": "tall"
+    },
+    {
+      "stem": "pen",
+      "pos": "verb",
+      "pattern": "verb_a",
+      "gloss": "walk"
+    },
+    {
+      "stem": "dor",
+      "pos": "verb",
+      "pattern": "verb_b",
+      "gloss": "see"
+    },
+    {
+      "stem": "sana",
+      "pos": "adverb",
+      "pattern": "adverb",
+      "gloss": "quickly"
+    },
+    {
+      "stem": "lum",
+      "pos": "adverb",
+      "pattern": "adverb",
+      "gloss": "slowly",
+      "overrides": {
+        "comparative": "lumai"
+      }
+    }
+  ]
+}
