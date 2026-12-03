@@ -1,11 +1,8 @@
 *
 !.gitignore
 
+!LICENSE
 !README.md
-
-# The program: what it takes to build it and run its tests.
-# (Everything else stays out, including features.md, language.md, linguistics.md,
-# the working language in language/, node_modules/ and dist/.)
 !package.json
 !package-lock.json
 !tsconfig.json
