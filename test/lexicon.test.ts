@@ -9,6 +9,8 @@ import {
 } from "../src/index.ts";
 import { loadDictionary, saveDictionary, withDictionary } from "../src/node/store.ts";
 import { listVersions, readVersion, recordVersion, undoTarget } from "../src/node/history.ts";
+import { CHECKPOINT, pushVersion, readChain, toChain, versionText, type ChainVersion } from "../src/versions.ts";
+import { applyDelta, diff } from "../src/delta.ts";
 import { describeChanges } from "../src/diff.ts";
 import { zip, unzip } from "../src/zip.ts";
 import { packLanguage, unpackLanguage, slug, splitDictionary, joinDictionary } from "../src/package.ts";
@@ -724,19 +726,20 @@ test("package: a language as one JSON file per part, with its history, in a ZIP"
   lex.setProperty("name", "Stress test");
   lex.setProperty("notes", "kept in language.json");
   const text = lex.serialize();
-  const versions = [
+  const versions = toChain([
     { id: "b", time: "2026-01-02T00:00:00.000Z", restoredFrom: "a", text },
     { id: "a", time: "2026-01-01T00:00:00.000Z", text: JSON.stringify(stress()) },
-  ];
+  ]);
+  assert.deepEqual(versions.map((v) => [v.id, v.text !== undefined]), [["b", true], ["a", false]]); // the older one as a delta
   const archive = await packLanguage({ name: "Stress test", text, versions });
   const entries = await unzip(archive);
   assert.deepEqual(entries.map((e) => e.name), [
     "Stress-test/language.json", "Stress-test/alphabet.json", "Stress-test/spelling.json", "Stress-test/grammar.json",
     "Stress-test/paradigms.json", "Stress-test/lexemes.json",
-    "Stress-test/history/index.json", "Stress-test/history/b.json", "Stress-test/history/a.json",
+    "Stress-test/history/index.json", "Stress-test/history/b.json", "Stress-test/history/a.delta.json",
   ]);
   const part = (n: string) => JSON.parse(new TextDecoder().decode(entries.find((e) => e.name === `Stress-test/${n}.json`)!.data));
-  assert.deepEqual(part("language"), { format: "lingbat", version: 3, name: "Stress test", description: stress().description, notes: "kept in language.json" });
+  assert.deepEqual(part("language"), { format: "lingbat", version: 4, name: "Stress test", description: stress().description, notes: "kept in language.json" });
   assert.equal(Object.keys(part("alphabet").letters).length, 25);
   assert.equal(part("alphabet").stress, "latin");
   assert.equal(part("spelling").rules.length, 5);
@@ -745,13 +748,15 @@ test("package: a language as one JSON file per part, with its history, in a ZIP"
   assert.deepEqual(Object.keys(part("paradigms").inflection_classes), Object.keys(stress().patterns));
   assert.equal(part("lexemes").lexemes.length, 16);
   assert.deepEqual(Object.keys(part("history/b")), ["language", "alphabet", "spelling", "grammar", "paradigms", "lexemes"]);
+  const older = part("history/a.delta");                                                          // only what differs, by part
+  assert.deepEqual(older.keys.language, { keys: { name: null, notes: null } });
 
   // Splitting and joining loses nothing.
   const back = await unpackLanguage(archive, "whatever.zip");
   assert.equal(back.name, "Stress test");
   assert.deepEqual(new Lexicon(JSON.parse(back.text)).toJSON(), lex.toJSON());
   assert.deepEqual(back.versions.map((v) => [v.id, v.restoredFrom]), [["b", "a"], ["a", undefined]]);
-  assert.deepEqual(new Lexicon(JSON.parse(back.versions[1]!.text)).toJSON(), new Lexicon(stress()).toJSON());
+  assert.deepEqual(new Lexicon(JSON.parse(versionText(back.versions, "a")!)).toJSON(), new Lexicon(stress()).toJSON());
   assert.deepEqual(joinDictionary(splitDictionary(lex.toJSON())), lex.toJSON());
 
   // Missing parts are empty; extra files are reported; ZIPs from the previous version still open.
@@ -827,4 +832,88 @@ test("spanish sample: nouns, adjectives and verbs give the real forms", () => {
   assert.deepEqual(clashes.map((c) => c.key).sort(), ["baja", "bajas", "bajo"]);
   assert.equal(lex.orthography.transcribe("hombre").ipa.includes("h"), false);              // silent h
   assert.ok(lex.orthography.transcribe("canción").ipa.includes("θjon"));                     // ció is one syllable
+});
+
+test("history as differences: deltas, chains and checkpoints", () => {
+  const a = { name: "x", words: [{ stem: "a" }, { stem: "b" }, { stem: "c" }], patterns: { p: { slots: [] } } };
+  const b = { name: "x", words: [{ stem: "a" }, { stem: "B", note: "n" }, { stem: "c" }, { stem: "d" }], patterns: { p: { slots: [] }, q: {} } };
+  for (const [x, y] of [[a, b], [b, a], [a, { ...a, words: [] }], [{ ...a, words: [] }, a], [a, { ...a, words: [{ stem: "z" }, ...a.words.slice(1), { stem: "y" }] }]]) {
+    assert.deepEqual(applyDelta(x, diff(x, y)!), y);
+  }
+  assert.equal(diff(a, structuredClone(a)), null);
+  // Random edits to lists (insertions, removals, changes, moves) always round-trip.
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+  for (let round = 0; round < 300; round++) {
+    const x = Array.from({ length: rnd(30) }, (_, i) => ({ stem: `s${i % 7}`, n: rnd(3) }));
+    const y: unknown[] = structuredClone(x);
+    for (let e = rnd(8); e > 0; e--) {
+      const op = rnd(4);
+      if (op === 0) y.splice(rnd(y.length + 1), 0, { stem: `new${rnd(5)}` });
+      else if (op === 1 && y.length) y.splice(rnd(y.length), 1 + rnd(3));
+      else if (op === 2 && y.length) (y[rnd(y.length)] as { n: number }).n = 9;
+      else if (y.length) y.push(y.splice(rnd(y.length), 1)[0]);
+    }
+    const d = diff({ words: x }, { words: y });
+    assert.deepEqual(d ? applyDelta({ words: x }, d) : { words: x }, { words: y }, `round ${round}`);
+  }
+  // Adding one lexeme stores just that lexeme.
+  const big = { words: Array.from({ length: 2000 }, (_, i) => ({ stem: `s${i}`, gloss: `g${i}` })) };
+  const more = { words: [...big.words.slice(0, 1000), { stem: "new" }, ...big.words.slice(1000)] };
+  assert.ok(JSON.stringify(diff(big, more)).length < 60);
+  assert.ok(JSON.stringify(diff(more, big)).length < 60);
+  const edited = { words: big.words.map((w, i) => (i === 7 ? { ...w, gloss: "seven" } : w)) };
+  assert.deepEqual(diff(big, edited), { keys: { words: { items: [[7, { keys: { gloss: { set: "seven" } } }]] } } });
+
+  // A chain of 130 versions: newest whole, a whole one every CHECKPOINT, the rest deltas.
+  let chain: ChainVersion[] = [];
+  const texts: string[] = [];
+  for (let i = 0; i < 130; i++) {
+    const t = JSON.stringify({ words: Array.from({ length: 50 + i }, (_, j) => ({ stem: `w${j}`, gloss: j === i % 50 ? `v${i}` : "" })) }, null, 2) + "\n";
+    texts.unshift(t);
+    chain = pushVersion(chain, { id: `v${String(i).padStart(3, "0")}`, time: new Date(i * 1000).toISOString(), text: t }, 120);
+  }
+  assert.equal(chain.length, 120);                                     // the oldest dropped
+  assert.equal(chain[0]!.text, texts[0]);
+  const whole = chain.flatMap((v, i) => (v.text !== undefined ? [i] : []));
+  assert.ok(whole.length >= 3 && whole.length <= 4, `whole at ${whole}`);
+  assert.ok(whole.every((w, i) => i === 0 || w - whole[i - 1]! <= CHECKPOINT));
+  const files = readChain(chain);
+  files.forEach((v, i) => assert.deepEqual(v.file, JSON.parse(texts[i]!), v.id));
+  assert.deepEqual(JSON.parse(versionText(chain, "v040")!), JSON.parse(texts[129 - 40]!));
+  const size = (c: ChainVersion[]) => JSON.stringify(c).length;
+  assert.ok(size(chain) < texts.slice(0, 120).join("").length / 10, "much smaller than whole copies");
+  // A chain made in one go reads the same.
+  const again = toChain(texts.slice(0, 120).map((t, i) => ({ id: chain[i]!.id, time: chain[i]!.time, text: t })));
+  readChain(again).forEach((v, i) => assert.deepEqual(v.file, files[i]!.file));
+});
+
+test("deferred forms: the same lexicon, worked out later", () => {
+  for (const file of [stress(), spanish()]) {
+    const eager = new Lexicon(file);
+    const lazy = new Lexicon(file, { deferForms: true });
+    assert.equal(lazy.pendingForms, eager.words.length);
+    const w = lazy.words[3]!;
+    assert.deepEqual(lazy.paradigm(w.id), eager.paradigm(w.id));        // one lexeme on demand
+    assert.equal(lazy.pendingForms, eager.words.length - 1);
+    assert.equal(lazy.workOnForms(5), eager.words.length - 6);
+    assert.deepEqual(lazy.collisionsOf(w.id), eager.collisionsOf(w.id)); // anything needing all forms finishes them
+    assert.equal(lazy.pendingForms, 0);
+    assert.deepEqual(lazy.findCollisions(), eager.findCollisions());
+    assert.deepEqual(eager.collisionsOf(w.id), eager.findCollisions().filter((c) => c.occurrences.some((o) => o.wordId === w.id)));
+  }
+  // Changes work before the forms are finished; removing an unfinished lexeme too.
+  const lazy = new Lexicon(spanish(), { deferForms: true });
+  const casa = lazy.find("casa")[0]!;
+  assert.equal(lazy.removeWord(casa.id), true);
+  const habl = lazy.find("habl")[0]!;
+  lazy.updateWord(habl.id, { ...habl.def, gloss: "talk" });
+  assert.deepEqual([...new Set(lazy.lookup("hablamos").map((o) => o.wordId))], [habl.id]); // present and preterite
+  assert.equal(lazy.words.length, 31);
+  // A mistake only the forms show is reported when they are worked out, naming the lexeme.
+  const bad = spanish();
+  bad.words.push({ stem: "crisis", pos: "noun", pattern: "noun invariable", gloss: "x", overrides: { "number=pl": "crises" } });
+  assert.throws(() => new Lexicon(bad), /applies to no form/);
+  const late = new Lexicon(bad, { deferForms: true });
+  assert.throws(() => late.findCollisions(), /lexeme crisis .*applies to no form/);
 });

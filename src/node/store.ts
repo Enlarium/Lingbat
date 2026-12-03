@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { Lexicon } from "../lexicon.ts";
 import { packLanguage, unpackLanguage, type PackagedVersion } from "../package.ts";
 import { recordVersion } from "./history.ts";
+import { pushVersion } from "../versions.ts";
 
 export function loadDictionary(path: string, opts: { create?: boolean } = {}): Lexicon {
   if (!existsSync(path)) {
@@ -59,7 +60,7 @@ export async function withDictionary<T>(path: string, fn: (lex: Lexicon) => T | 
 export interface LoadedPackage {
   lex: Lexicon;
   name: string;
-  /** Saved versions in the ZIP, newest first. */
+  /** Saved versions in the ZIP, newest first (whole or as deltas: see versions.ts). */
   versions: PackagedVersion[];
 }
 
@@ -87,10 +88,10 @@ export async function savePackage(lex: Lexicon, path: string, pkg: { name: strin
   if (!lex.dirty && !opts.force && existsSync(path)) return false;
   const text = lex.serialize();
   const name = typeof lex.getProperty("name") === "string" ? (lex.getProperty("name") as string) : pkg.name;
-  if (!pkg.versions[0] || !sameJson(pkg.versions[0].text, text)) {
+  const newest = pkg.versions[0]?.text;
+  if (newest === undefined || !sameJson(newest, text)) {
     const now = new Date();
-    pkg.versions.unshift({ id: `${now.toISOString().replace(/[:.]/g, "-")}-cli`, time: now.toISOString(), text });
-    pkg.versions.splice(300);
+    pkg.versions = pushVersion(pkg.versions, { id: `${now.toISOString().replace(/[:.]/g, "-")}-cli`, time: now.toISOString(), text });
   }
   const bytes = await packLanguage({ name, text, versions: pkg.versions });
   mkdirSync(dirname(path), { recursive: true });

@@ -26,7 +26,7 @@ node src/node/cli.ts examples/spanish.json forms pens --filter "tense_mood=pres"
 node src/node/cli.ts language/language.json alphabet linguistics.md --stress latin
 node src/node/cli.ts language/language.json forms tel --filter "case=nom" --ipa
 node src/node/cli.ts language/language.json export language.zip   # for File › Import in the page
-npm test                         # 35 tests
+npm test                         # 37 tests
 npm run build                    # emits dist/ (JS + .d.ts)
 ```
 
@@ -101,7 +101,8 @@ The header has a search box for lexemes and forms, plus **Save**, **Undo** and
 | `grammar.json` | `features`, `parts_of_speech` (each with its `inflected` features, in order, and `intrinsic` ones) |
 | `paradigms.json` | `inflection_classes` |
 | `lexemes.json` | `lexemes` |
-| `history/index.json`, `history/<id>.json` | saved versions, newest first; each version holds the six parts above |
+| `history/index.json` | saved versions, newest first: `[{ id, time, restoredFrom? }]` |
+| `history/<id>.json` or `history/<id>.delta.json` | one version: whole (the six parts above), or only what differs from the next newer version in the index (see `src/delta.ts`); the newest, and every 50th, are whole |
 
 Missing parts count as empty, and other files in the ZIP are reported and left
 out. ZIPs saved before this layout (the whole dictionary in `language.json`)
@@ -170,7 +171,8 @@ src/
   node/cli.ts     command line
   zip.ts          minimal ZIP writer and reader (browser and Node)
   package.ts      a language as a .zip: one JSON file per part, plus its history
-  versions.ts     undo across saved versions (shared by page and CLI)
+  versions.ts     saved versions as a chain of differences; undo (shared by page and CLI)
+  delta.ts        differences between two JSON values (diff, applyDelta)
   node/web.ts     development server for the page (static files only)
   node/site.ts    builds the static website (npm run site)
   node/history.ts saved versions of a file (undo, restore)
@@ -260,9 +262,11 @@ all.
 **Version history.** On the page, every change is kept as a version in the
 browser with the language (the newest 300). **Undo** goes back one change at a
 time, and **History** lists every version with a summary of what changed and a
-Restore button. Restoring is itself kept as a version, so it can be undone. Tick
-"Include the version history" when saving to take it along in the `.zip`.
-Importing that `.zip` brings it back. The CLI keeps a copy of each save in a
+Restore button. Restoring is itself kept as a version, so it can be undone. The
+history is saved in the `.zip`, and importing it brings it back. Versions are kept
+as differences (`src/versions.ts`): the newest, and every 50th, whole; the others
+as the delta that turns the next newer version into them, so an edit costs about
+100 bytes rather than a copy of the language. The CLI keeps a copy of each save in a
 hidden folder next to the file (`.language.json.history/`), recording the
 previous state first so changes made by other programs are kept too.
 
@@ -353,6 +357,20 @@ await withDictionary("dict.json", (lex) => {
 In a browser, use `new Lexicon(json)` / `Lexicon.fromJSON(text)` and
 `lex.serialize()` + `lex.markSaved()` with whatever storage the page uses.
 `lex.dirty` tells you whether there is anything to save.
+
+**Large languages.** `new Lexicon(json, { deferForms: true })` checks the lexemes
+but leaves their forms for later: `lex.paradigm(id)` works out one lexeme's,
+`lex.workOnForms(n)` the next n (returning how many are left, also
+`lex.pendingForms`), and anything that needs them all (collisions, spelling,
+statistics, changes) finishes them first. Use it for data this program saved: an
+override for a merged cell is then only found when the forms are worked out.
+`lex.collisionsOf(id)` gives one lexeme's collisions without listing them all;
+`lex.wordCount` the number of lexemes.
+
+**Versions as differences.** `diff(a, b)` and `applyDelta(a, delta)` (any JSON);
+`pushVersion(chain, { id, time, text })` adds a version to a history chain,
+`readChain(chain)` and `versionText(chain, id)` read it back, and `toChain`
+converts whole versions.
 
 ## Statistics
 

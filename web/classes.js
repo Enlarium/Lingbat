@@ -7,6 +7,9 @@ import { mergeEditor, specToRows, rowsToSpec, describeRow } from "./merges.js";
 /**
  * @param ui helpers from app.js: { state, h, fill, plural, errorText, paradigmView, save, renderAll, goToWord, CollisionError, groupCollisions }
  */
+/** From this many lexemes, a change is checked against every lexeme only when it is saved, not while editing. */
+const CHECK_ON_SAVE_FROM = 1500;
+
 export function createClassEditor(ui) {
   const { state, h, fill, plural, errorText, paradigmView, save, renderAll, goToWord, CollisionError, groupCollisions } = ui;
   const $ = (sel) => document.querySelector(sel);
@@ -429,7 +432,11 @@ export function createClassEditor(ui) {
 
     if (ok && ed.name !== null) {
       try {
-        const collisions = lex().checkPattern(ed.name, ed.draft);
+        // A large language is checked as a whole only when saving (see saveClass); collisions found then are shown here.
+        const deferred = lex().wordCount > CHECK_ON_SAVE_FROM;
+        if (ed.saveCollisions && ed.saveCollisions.draft !== JSON.stringify(ed.draft)) { ed.saveCollisions = null; ed.allowCollisions = false; } // changed since
+        const collisions = deferred ? ed.saveCollisions?.list ?? [] : lex().checkPattern(ed.name, ed.draft);
+        if (deferred && !ed.saveCollisions) problems.push(h("p", { class: "muted" }, `With ${plural(lex().wordCount, "lexeme")}, every lexeme is checked when you save.`));
         const { words, extendedBy } = lex().patternUsage(ed.name);
         if (words || extendedBy.length) {
           problems.push(h("p", { class: "muted" }, `Saving regenerates ${plural(words, "lexeme")} in this class${extendedBy.length ? ` and the lexemes of ${extendedBy.join(", ")}` : ""}.`));
@@ -467,6 +474,10 @@ export function createClassEditor(ui) {
         if (name !== ed.name) lex().renamePattern(ed.name, name);
       }
     } catch (e) {
+      if (e instanceof CollisionError && lex().wordCount > CHECK_ON_SAVE_FROM) {
+        ed.saveCollisions = { list: e.collisions, draft: JSON.stringify(ed.draft) }; // shown by refresh, with "Save anyway"
+        return refresh();
+      }
       showProblems([h("div", { class: "msg error" }, e instanceof CollisionError ? "This change makes forms identical to other lexemes' forms. Tick “Save anyway” to save it." : errorText(e))]);
       return;
     }

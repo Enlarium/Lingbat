@@ -13,6 +13,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { packLanguage, type PackagedVersion } from "../package.ts";
 import { listVersions, readVersion } from "./history.ts";
+import { toChain } from "../versions.ts";
 import { loadDictionary, loadPackage, saveDictionary, savePackage } from "./store.ts";
 
 const HELP = `Usage: lingbat LANGUAGE COMMAND [options]
@@ -255,9 +256,9 @@ async function main(argv: string[]): Promise<number> {
         if (!out || !out.toLowerCase().endsWith(".zip")) fail("export needs OUT.zip");
         if (existsSync(out) && !o.force) fail(`${out} exists (use --force to overwrite it)`);
         // The history: the ZIP's own, or the versions kept next to a .json file.
-        const versions = isZip ? pkg.versions : listVersions(path).map((v) => ({
+        const versions = isZip ? pkg.versions : toChain(listVersions(path).map((v) => ({
           id: v.id, time: v.time, ...(v.restoredFrom ? { restoredFrom: v.restoredFrom } : {}), text: readVersion(path, v.id),
-        }));
+        })));
         const name = typeof lex.getProperty("name") === "string" ? (lex.getProperty("name") as string) : pkg.name;
         writeFileSync(out, await packLanguage({ name, text: lex.serialize(), versions }));
         console.log(`Saved “${name}” to ${out}, with ${versions.length} saved version(s). Import it in the web page under File › Import.`);

@@ -39,6 +39,10 @@ export class Orthography {
   /** key(graph) -> definition, plus graphs as code-point arrays, longest first. */
   private readonly graphemes = new Map<string, GraphemeDef>();
   private readonly graphList: string[][];
+  /** graphList and multigraphs by their first character, for quick matching. */
+  private readonly graphsByFirst = new Map<string, string[][]>();
+  private readonly multiByFirst = new Map<string, string[][]>();
+  private readonly hiatusPattern: RegExp | null;
 
   constructor(def: OrthographyDef = {}) {
     if (typeof def !== "object" || def === null) throw new DictionaryError("'orthography' must be an object");
@@ -67,16 +71,27 @@ export class Orthography {
       this.graphemes.set(k, { ...g, ipa: g.ipa.normalize("NFC") });
     }
     this.graphList = [...this.graphemes.keys()].map((g) => Array.from(g)).sort((a, b) => b.length - a.length);
+    for (const g of this.graphList) {
+      const list = this.graphsByFirst.get(g[0]!);
+      if (list) list.push(g);
+      else this.graphsByFirst.set(g[0]!, [g]);
+    }
     this.spelling = new SpellingRules(def.letter_classes, def.spelling_rules);
     this.hiatusMark = def.hiatus_mark ?? DIAERESIS;
     if (typeof this.hiatusMark !== "string" || Array.from(this.hiatusMark.normalize("NFD")).length > 1 || (this.hiatusMark && !MARK.test(this.hiatusMark))) {
       throw new DictionaryError("orthography.hiatus_mark must be one combining mark, or empty");
     }
+    this.hiatusPattern = this.hiatusMark ? new RegExp(`(\\p{L})((?:(?!${this.hiatusMark})\\p{M})*)${this.hiatusMark}`, "gu") : null;
     // Multi-character graphemes also count as one letter. Longest first so "tsh" wins over "ts".
     const multi = [...list, ...[...this.graphemes.keys()].filter((g) => Array.from(g).length > 1)];
     this.multigraphs = [...new Set(multi.map((m) => this.key(m)))]
       .map((m) => Array.from(m))
       .sort((a, b) => b.length - a.length);
+    for (const m of this.multigraphs) {
+      const list = this.multiByFirst.get(m[0]!);
+      if (list) list.push(m);
+      else this.multiByFirst.set(m[0]!, [m]);
+    }
   }
 
   /** Normalised form used for all comparisons: NFC, lower-cased unless case-sensitive. */
@@ -100,7 +115,7 @@ export class Orthography {
     const out: string[] = [];
     let i = 0;
     outer: while (i < chars.length) {
-      for (const m of this.multigraphs) {
+      for (const m of this.multiByFirst.get(chars[i]!) ?? []) {
         if (m.every((ch, j) => chars[i + j] === ch) && !MARK.test(chars[i + m.length] ?? "")) {
           out.push(m.join(""));
           i += m.length;
@@ -139,18 +154,16 @@ export class Orthography {
    */
   private tokens(written: string): Token[] {
     // The hiatus mark (by default a diaeresis) splits a would-be diphthong: "aë" is a + e, not ae.
-    const mark = this.hiatusMark;
-    const prepared = mark
-      ? this.key(written).normalize("NFD")
-        .replace(new RegExp(`(\\p{L})((?:(?!${mark})\\p{M})*)${mark}`, "gu"), `${BREAK}$1$2`)
-        .normalize("NFC")
-      : this.key(written);
+    const key = this.key(written);
+    const prepared = this.hiatusPattern && key.normalize("NFD").includes(this.hiatusMark)
+      ? key.normalize("NFD").replace(this.hiatusPattern, `${BREAK}$1$2`).normalize("NFC")
+      : key;
     const chars = Array.from(prepared);
     const out: Token[] = [];
     let i = 0;
     outer: while (i < chars.length) {
       if (chars[i] === BREAK) { i++; continue; }
-      for (const g of this.graphList) {
+      for (const g of this.graphsByFirst.get(chars[i]!) ?? []) {
         if (g.every((ch, j) => chars[i + j] === ch) && !MARK.test(chars[i + g.length] ?? "")) {
           const graph = g.join("");
           out.push({ graph, def: this.graphemes.get(graph)! });

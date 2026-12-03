@@ -4,6 +4,8 @@
 import type { DictionaryFile, WordDef } from "./types.ts";
 
 const json = (x: unknown) => JSON.stringify(x ?? null);
+/** Versions read from a chain share what they have in common, so most comparisons end at once. */
+const same = (a: unknown, b: unknown) => a === b || json(a) === json(b);
 const wordKey = (w: WordDef) => `${w.stem}\u0000${w.pos}\u0000${w.gloss ?? ""}`;
 const wordName = (w: WordDef) => (w.gloss ? `${w.stem} “${w.gloss}”` : w.stem);
 
@@ -20,7 +22,7 @@ export function describeChanges(before: DictionaryFile, after: DictionaryFile): 
   const aw = new Map((after.words ?? []).map((w) => [wordKey(w), w]));
   const added = [...aw].filter(([k]) => !bw.has(k)).map(([, w]) => w);
   const removed = [...bw].filter(([k]) => !aw.has(k)).map(([, w]) => w);
-  const changed = [...aw].filter(([k, w]) => bw.has(k) && json(bw.get(k)) !== json(w)).map(([, w]) => w);
+  const changed = [...aw].filter(([k, w]) => bw.has(k) && !same(bw.get(k), w)).map(([, w]) => w);
   // An edited stem or gloss looks like remove + add; pair them up by position in the list.
   const edited: string[] = [];
   for (const w of [...added]) {
@@ -51,7 +53,7 @@ export function describeChanges(before: DictionaryFile, after: DictionaryFile): 
       goneClasses.splice(goneClasses.indexOf(from), 1);
     }
   }
-  const changedClasses = Object.keys(ap).filter((n) => n in bp && json(bp[n]) !== json(ap[n]));
+  const changedClasses = Object.keys(ap).filter((n) => n in bp && !same(bp[n], ap[n]));
   if (newClasses.length) out.push(`new ${newClasses.length === 1 ? "class" : "classes"} ${list(newClasses)}`);
   if (goneClasses.length) out.push(`deleted ${goneClasses.length === 1 ? "class" : "classes"} ${list(goneClasses)}`);
   if (renamed.length) out.push(`renamed ${renamed.length === 1 ? "class" : "classes"} ${list(renamed)}`);

@@ -79,6 +79,10 @@ summary { cursor: pointer; color: var(--muted); margin-bottom: 10px; font-size: 
 .list li:hover { background: var(--accent-soft); }
 .list li.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
 .list .meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
+/* Long lexeme lists draw only the rows in view: rows have a fixed height (ROW_HEIGHT in app.js). */
+.list.virtual li { height: 34px; box-sizing: border-box; padding-top: 0; padding-bottom: 0; align-items: center; }
+.list.virtual li .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.list li.spacer { padding: 0; border: 0; cursor: default; background: none; box-shadow: none; }
 .muted { color: var(--muted); }
 .empty { color: var(--muted); padding: 12px; }
 

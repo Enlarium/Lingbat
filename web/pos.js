@@ -9,6 +9,9 @@ const RESERVED = /[=|,.*\s]/;
  * @param ui helpers from app.js: { state, h, fill, plural, errorText, paradigmView, save, grammar,
  *   Lexicon, CollisionError, groupCollisions, afterGrammarChange, openClass }
  */
+/** From this many lexemes, a change is checked against every lexeme only when it is saved, not while editing. */
+const CHECK_ON_SAVE_FROM = 1500;
+
 export function createPosEditor(ui) {
   const { state, h, fill, plural, errorText, paradigmView, save, grammar, Lexicon, CollisionError, groupCollisions, afterGrammarChange, openClass } = ui;
   const $ = (sel) => document.querySelector(sel);
@@ -237,8 +240,12 @@ export function createPosEditor(ui) {
     let candidate = null;
     try {
       const file = effective();
-      const collisions = lex().checkGrammar(file);
-      candidate = new Lexicon(file);
+      // A large language is checked as a whole only when saving (see saveDraft); collisions found then are shown here.
+      const deferred = lex().wordCount > CHECK_ON_SAVE_FROM;
+      if (ed.saveCollisions && ed.saveCollisions.draft !== JSON.stringify(file)) { ed.saveCollisions = null; ed.allowCollisions = false; } // changed since
+      const collisions = deferred ? ed.saveCollisions?.list ?? [] : lex().checkGrammar(file);
+      if (deferred && !ed.saveCollisions) problems.push(h("p", { class: "muted" }, `With ${plural(lex().wordCount, "lexeme")}, every lexeme is checked when you save.`));
+      candidate = new Lexicon(file, { deferForms: true }); // only the sample lexeme's forms are needed
       if (collisions.length) {
         const groups = groupCollisions(collisions);
         problems.push(h("div", { class: "msg warn" },
@@ -271,8 +278,10 @@ export function createPosEditor(ui) {
     const count = h("p", { class: "muted" }, before !== null && before !== cells ? `${before} → ${cells} forms per lexeme.` : `${plural(cells, "form")} per lexeme.`);
     const words = candidate.words.filter((w) => w.pos === pos);
     if (!words.length) return [count, h("p", { class: "muted" }, "No lexemes to preview yet.")];
-    const pick = h("select", { onchange: (e) => { ed.sample = e.target.value; refresh(); } }, words.map((w) => h("option", { value: w.stem }, w.label)));
     const w = words.find((x) => x.stem === ed.sample) ?? words[0];
+    // Up to 200 to choose from (and the one shown), so a large language's list stays usable.
+    const choices = words.length > 200 ? [...new Set([w, ...words.slice(0, 200)])] : words;
+    const pick = h("select", { onchange: (e) => { ed.sample = e.target.value; refresh(); } }, choices.map((x) => h("option", { value: x.stem }, x.label)));
     pick.value = w.stem;
     return [count, h("label", {}, "Sample lexeme", pick), paradigmView(candidate.getPattern(w.pattern), candidate.paradigm(w.id))];
   }
@@ -284,6 +293,10 @@ export function createPosEditor(ui) {
     try {
       lex().replaceGrammar(effective(), { allowCollisions: ed.allowCollisions });
     } catch (e) {
+      if (e instanceof CollisionError && lex().wordCount > CHECK_ON_SAVE_FROM) {
+        ed.saveCollisions = { list: e.collisions, draft: JSON.stringify(effective()) }; // shown by refresh, with "Save anyway"
+        return refresh();
+      }
       fill($("#pos-problems"), h("div", { class: "msg error" }, e instanceof CollisionError ? "This change makes forms identical to other lexemes' forms. Tick “Save anyway” to save it." : errorText(e)));
       return;
     }

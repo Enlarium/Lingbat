@@ -2,7 +2,7 @@
 
 import {
   Lexicon, DictionaryError, CollisionError, grammar, statistics, Orthography, BUILT_IN_CLASSES, parseAlphabet,
-  packLanguage, unpackLanguage, slug, undoTarget, describeChanges, formatStatistics, groupCollisions,
+  packLanguage, unpackLanguage, slug, undoTarget, readChain, versionText, describeChanges, formatStatistics, groupCollisions,
   formatMerges,
 } from "./lib/index.js";
 import { createClassEditor } from "./classes.js";
@@ -93,7 +93,8 @@ async function load() {
     return;
   }
   try {
-    state.lex = Lexicon.fromJSON(rec.text);
+    // A kept language was checked when it was kept: open it at once and work out its forms meanwhile.
+    state.lex = Lexicon.fromJSON(rec.text, { deferForms: true });
   } catch (e) {
     state.lex = null;
     showBanner(`Can't open ${rec.name}: ${errorText(e)}`, [["Choose another", () => showTab("open")]]);
@@ -124,6 +125,42 @@ async function load() {
   updateSaveButton();
   renderAll();
   refreshUndo();
+  workOnForms();
+}
+
+/**
+ * Work out the open language's forms a little at a time, between other work, showing
+ * progress; then redraw what was waiting for them. Anything that needs them all
+ * before this finishes (collisions, statistics, a change) finishes them itself.
+ */
+function workOnForms() {
+  const lex = state.lex;
+  if (!lex || !lex.pendingForms) return;
+  const total = lex.pendingForms;
+  const step = () => {
+    if (state.lex !== lex) return; // another language was opened
+    const t = performance.now();
+    try {
+      while (lex.pendingForms && performance.now() - t < 12) lex.workOnForms(25);
+    } catch (e) {
+      showBanner(`A lexeme's forms can't be made: ${errorText(e)}`);
+      return;
+    }
+    if (lex.pendingForms) {
+      $("#forms-progress").hidden = false;
+      $("#forms-progress").textContent = `Working out forms… ${Math.floor(100 * (total - lex.pendingForms) / total)}%`;
+      setTimeout(step, 0);
+    } else {
+      $("#forms-progress").hidden = true;
+      formsReady();
+    }
+  };
+  step();
+}
+
+/** Forms finished: redraw what showed a "still working" note. */
+function formsReady() {
+  if (state.tab === "words") renderWordDetail();
 }
 
 let saving = Promise.resolve();
@@ -231,7 +268,7 @@ for (const b of document.querySelectorAll("#tabs .menu-head")) b.addEventListene
 function renderAll() {
   const lex = state.lex;
   $("#summary").textContent = lex
-    ? `${plural(lex.words.length, "lexeme")} · ${plural(lex.patternNames.length, "class", "classes")}`
+    ? `${plural(lex.wordCount, "lexeme")} · ${plural(lex.patternNames.length, "class", "classes")}`
     : "";
   fillPosLists();
   fillPatternSelect();
@@ -481,16 +518,45 @@ function renderWordList() {
   if (!lex) return fill(ul);
   const words = sortWords(filteredWords(), $("#word-sort").value);
   if (!words.length) {
-    return fill(ul, h("li", { class: "empty" }, lex.words.length ? "No matching lexemes" : "No lexemes yet. Use “New lexeme”."));
+    return fill(ul, h("li", { class: "empty" }, lex.wordCount ? "No matching lexemes" : "No lexemes yet. Use “New lexeme”."));
   }
+  listRows = words;
+  ul.classList.toggle("virtual", words.length > VIRTUAL_FROM);
+  if (words.length > VIRTUAL_FROM) return drawVisibleRows();
+  fill(ul, ...words.map(wordRow));
+}
+
+/** Lists longer than this draw only the rows in view (and a margin), as they scroll. */
+const VIRTUAL_FROM = 300;
+/** Height of one row of a long list (fixed by .list.virtual li in style.css). */
+const ROW_HEIGHT = 34;
+let listRows = [];
+
+function wordRow(w) {
   const current = state.tab === "edit" ? state.editingId : state.selectedId;
-  fill(ul, ...words.map((w) => h("li", {
+  return h("li", {
     class: w.id === current ? "selected" : "",
     onclick: () => selectWord(w.id),
     "data-notes": w.def.note || undefined,
-  }, h("span", {}, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null),
-     h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`))));
+  }, h("span", { class: "name" }, h("strong", {}, w.stem), w.gloss ? h("span", { class: "muted" }, ` “${w.gloss}”`) : null),
+     h("span", { class: "meta" }, `${w.pos} · ${w.pattern}`));
 }
+
+function drawVisibleRows() {
+  const ul = $("#word-list");
+  const margin = 15;
+  const first = Math.max(0, Math.floor(ul.scrollTop / ROW_HEIGHT) - margin);
+  const last = Math.min(listRows.length, Math.ceil((ul.scrollTop + (ul.clientHeight || 700)) / ROW_HEIGHT) + margin);
+  const spacer = (rows) => h("li", { class: "spacer", style: `height: ${rows * ROW_HEIGHT}px`, "aria-hidden": "true" });
+  fill(ul, spacer(first), ...listRows.slice(first, last).map(wordRow), spacer(listRows.length - last));
+}
+
+let rowsQueued = false;
+$("#word-list").addEventListener("scroll", () => {
+  if (listRows.length <= VIRTUAL_FROM || rowsQueued) return;
+  rowsQueued = true;
+  requestAnimationFrame(() => { rowsQueued = false; drawVisibleRows(); });
+});
 
 /** Choices for the advanced filters; the class list follows the chosen part of speech. */
 function fillFilterChoices() {
@@ -553,7 +619,9 @@ function renderWordDetail() {
   if (!w) return fill(box, h("p", { class: "muted" }, "Select a lexeme to see its forms."));
   const pattern = lex.getPattern(w.pattern);
   const cells = lex.paradigm(w.id);
-  const collisions = lex.findCollisions().filter((c) => c.occurrences.some((o) => o.wordId === w.id));
+  // Identical forms need every lexeme's forms: shown once they are worked out (see workOnForms).
+  const waiting = lex.pendingForms > 0;
+  const collisions = waiting ? [] : lex.collisionsOf(w.id);
   const clashes = clashesFromCollisions(collisions, (o) => o.wordId === w.id);
 
   const props = [["Part of speech", w.pos], ["Class", h("a", { class: "word-link", onclick: () => { showTab("classes"); classes.open(w.pattern); } }, w.pattern)]];
@@ -576,6 +644,7 @@ function renderWordDetail() {
         h("button", { onclick: () => showTab("edit") }, "Edit"),
         h("button", { class: "danger", onclick: () => removeWord(w) }, "Remove"))),
     h("dl", { class: "props" }, props.map(([k, v]) => [h("dt", {}, k), h("dd", { style: "white-space: pre-wrap" }, v)])),
+    waiting ? h("p", { class: "muted small" }, "Checking for forms identical to other lexemes’ forms…") : null,
     collisions.length
       ? h("div", { class: "msg warn" }, `${plural(collisions.length, "form")} of this lexeme ${collisions.length === 1 ? "is" : "are"} identical to another lexeme's form (marked “identical form”; hover for details).`)
       : null,
@@ -850,8 +919,7 @@ function renderPreview() {
   if (collisions.length) {
     const groups = groupCollisions(collisions);
     // When editing, forms already shared before this edit need no new confirmation.
-    const before = new Map(state.editingId === null ? [] : lex.findCollisions()
-      .filter((c) => c.occurrences.some((o) => o.wordId === state.editingId))
+    const before = new Map(state.editingId === null ? [] : lex.collisionsOf(state.editingId)
       .map((c) => [c.key, new Set(c.occurrences.map((o) => o.wordId))]));
     const added = collisions.filter((c) => c.occurrences.some((o) => o.wordId !== -1 && !before.get(c.key)?.has(o.wordId)));
     fill(problems, h("div", { class: "msg warn" },
@@ -1082,12 +1150,11 @@ function confirmLoseDrafts(action) {
   return !drafts.length || confirm(`${action} discards your unsaved changes to ${drafts.join(" and ")}. Continue?`);
 }
 
-/** Saved versions of the open language, newest first, with what each changed. `full` parses them all (History page). */
+/** Saved versions of the open language, newest first, with what each changed. `full` reads them all (History page). */
 async function fetchHistory(full = false) {
   if (!state.langId) return { versions: [], undo: null };
   const raw = await storage.versions(state.langId);
-  const parse = (v) => { try { return JSON.parse(v.text); } catch { return null; } };
-  const parsed = raw.map((v, i) => (full || i < 2 ? parse(v) : undefined));
+  const parsed = readChain(raw, full ? raw.length : 2).map((v) => v.file);
   const versions = raw.map((v, i) => ({
     id: v.id, time: v.time, ...(v.restoredFrom ? { restoredFrom: v.restoredFrom } : {}),
     words: parsed[i]?.words?.length ?? null,
@@ -1095,7 +1162,7 @@ async function fetchHistory(full = false) {
     changes: parsed[i] === undefined ? [] : !parsed[i] ? ["(unreadable)"] : i + 1 < raw.length ? describeChanges(parsed[i + 1] ?? { patterns: {}, words: [] }, parsed[i]) : ["first version"],
     current: i === 0,
   }));
-  return { versions, undo: undoTarget(versions)?.id ?? null, texts: new Map(raw.map((v) => [v.id, v.text])) };
+  return { versions, undo: undoTarget(versions)?.id ?? null, chain: raw };
 }
 
 /** Enable Undo when there is a version to go back to, with what it would undo as a tooltip. */
@@ -1115,7 +1182,7 @@ async function refreshUndo() {
 async function restoreVersion(id, label) {
   if (!confirmLoseDrafts(label)) return;
   await saving; // let any pending save finish first
-  const text = state.history?.texts?.get(id) ?? (await storage.versions(state.langId)).find((v) => v.id === id)?.text;
+  const text = versionText(state.history?.chain ?? (await storage.versions(state.langId)), id);
   if (text === undefined) return setStatus("That version is gone", "error");
   try {
     Lexicon.fromJSON(text); // an old version must still load
@@ -1223,7 +1290,7 @@ function renderInfo() {
       return h("tr", {},
         h("td", { class: "mono" }, n), h("td", {}, p.pos ?? "any"), h("td", {}, p.kind),
         h("td", { class: "mono" }, def.extends ?? ""), h("td", {}, p.cells.length),
-        h("td", {}, lex.words.filter((w) => w.pattern === n).length),
+        h("td", {}, lex.patternUsage(n).words),
         h("td", { class: "muted" }, def.description ?? ""));
     }))) : h("p", { class: "muted" }, "No patterns. Patterns are defined in the JSON file itself (see the README)."));
   const details = h("div", { class: "details" });
@@ -1263,7 +1330,7 @@ async function openLanguage(id, message) {
   }
   history.replaceState(null, "", url);
   await load();
-  if (state.lex) showTab(state.lex.words.length ? "words" : "pos");
+  if (state.lex) showTab(state.lex.wordCount ? "words" : "pos");
   if (message) setStatus(message, "ok");
 }
 

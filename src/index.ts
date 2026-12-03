@@ -14,5 +14,6 @@ export * from "./types.ts";
 export { parseOverrides, parseMerges, parseStems, formatOverrides, formatMerges, formatStems } from "./input.ts";
 export { zip, unzip, type ZipEntry } from "./zip.ts";
 export { packLanguage, unpackLanguage, slug, splitDictionary, joinDictionary, PARTS, type LanguagePackage, type PackagedVersion, type LanguageParts } from "./package.ts";
-export { undoTarget, type VersionInfo } from "./versions.ts";
+export { undoTarget, readChain, versionText, pushVersion, toChain, CHECKPOINT, type VersionInfo, type ChainVersion } from "./versions.ts";
+export { diff, applyDelta, jsonEqual, type Delta } from "./delta.ts";
 export { describeChanges } from "./diff.ts";

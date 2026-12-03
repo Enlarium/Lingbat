@@ -7,7 +7,10 @@
 //   <name>/paradigms.json    inflection classes
 //   <name>/lexemes.json      the lexemes (words)
 //   <name>/history/index.json            saved versions, newest first: [{ id, time, restoredFrom? }]
-//   <name>/history/<id>.json             one version: { language, alphabet, spelling, grammar, paradigms, lexemes }
+//   <name>/history/<id>.json             one version whole: { language, alphabet, spelling, grammar, paradigms, lexemes }
+//   <name>/history/<id>.delta.json       or only what differs from the next newer version in the
+//                                        index (see delta.ts); the newest version, and every 50th,
+//                                        are kept whole
 //
 // Inside the program a language is one DictionaryFile (what Lexicon reads and
 // writes); splitDictionary and joinDictionary convert between the two. ZIPs saved
@@ -16,30 +19,27 @@
 
 import { DictionaryError, FORMAT_VERSION, type DictionaryFile } from "./types.ts";
 import { unzip, zip } from "./zip.ts";
+import { applyDelta, diff, type Delta } from "./delta.ts";
+import { chainFromFiles, readChain, type ChainVersion } from "./versions.ts";
 
 export const PACKAGE_FORMAT = "lingbat";
 /** The format tag of ZIPs saved before the program was named Lingbat. */
 const OLD_FORMATS = ["inflection-lexicon"];
-export const PACKAGE_VERSION = 3;
+export const PACKAGE_VERSION = 4;
 
 /** The parts of a language, by file name (without ".json"). */
 export const PARTS = ["language", "alphabet", "spelling", "grammar", "paradigms", "lexemes"] as const;
 export type PartName = (typeof PARTS)[number];
 export type LanguageParts = Record<PartName, Record<string, unknown>>;
 
-export interface PackagedVersion {
-  id: string;
-  time: string;
-  restoredFrom?: string;
-  /** The version as a dictionary (JSON text), like LanguagePackage.text. */
-  text: string;
-}
+/** A saved version: whole (dictionary JSON text) or as a delta from the next newer one (see versions.ts). */
+export type PackagedVersion = ChainVersion;
 
 export interface LanguagePackage {
   name: string;
   /** The whole language as one dictionary (JSON text), for Lexicon.fromJSON. */
   text: string;
-  /** Newest first; empty when the package has no history. */
+  /** Newest first, as a chain of whole versions and deltas; empty when the package has no history. */
   versions: PackagedVersion[];
   /** Files in the ZIP that aren't part of a language (reported, not kept). */
   ignored?: string[];
@@ -137,16 +137,27 @@ export async function packLanguage(p: LanguagePackage): Promise<Uint8Array> {
   const parts = splitDictionary(JSON.parse(p.text) as DictionaryFile);
   const files: Array<{ name: string; data: string }> = PARTS.map((n) => ({ name: `${dir}/${n}.json`, data: json(parts[n]) }));
   if (p.versions.length) {
-    files.push({ name: `${dir}/history/index.json`, data: json(p.versions.map(({ id, time, restoredFrom }) => ({ id, time, ...(restoredFrom ? { restoredFrom } : {}) }))) });
-    for (const v of p.versions) {
-      let bundle: unknown;
+    // Each version as its parts; whole where the chain has it whole, else what differs from the version before it in the ZIP.
+    const listed: Array<{ id: string; time: string; restoredFrom?: string }> = [];
+    let newer: LanguageParts | null = null;
+    for (const v of readChain(p.versions)) {
+      let parts: LanguageParts;
       try {
-        bundle = splitDictionary(JSON.parse(v.text) as DictionaryFile);
+        if (v.file === null) throw new Error("unreadable");
+        parts = splitDictionary(v.file as DictionaryFile);
       } catch {
+        newer = null;
         continue; // an unreadable old version is left out rather than breaking the save
       }
-      files.push({ name: `${dir}/history/${v.id}.json`, data: json(bundle) });
+      const whole = newer === null || p.versions.find((x) => x.id === v.id)!.text !== undefined;
+      const d = whole ? undefined : diff(newer, parts);
+      files.push(d === undefined
+        ? { name: `${dir}/history/${v.id}.json`, data: json(parts) }
+        : { name: `${dir}/history/${v.id}.delta.json`, data: json(d ?? { keys: {} }) });
+      listed.push({ id: v.id, time: v.time, ...(v.restoredFrom ? { restoredFrom: v.restoredFrom } : {}) });
+      newer = parts;
     }
+    files.splice(PARTS.length, 0, { name: `${dir}/history/index.json`, data: json(listed) });
   }
   return zip(files);
 }
@@ -195,20 +206,29 @@ export async function unpackLanguage(data: Uint8Array, fileName = "language.zip"
     file = joinDictionary(parts);
   }
 
-  const versions: PackagedVersion[] = [];
+  const read: Array<{ id: string; time: string; restoredFrom?: string; file: unknown }> = [];
   const index = text(`${dir}history/index.json`);
   if (index !== undefined) {
     const list = parse(index, "history/index.json");
     if (Array.isArray(list)) {
+      let newer: unknown = null; // the previous version's content as stored (parts, or a whole dictionary in old ZIPs)
       for (const v of list as Array<{ id: string; time: string; restoredFrom?: string }>) {
-        const t = text(`${dir}history/${v.id}.json`);
-        if (t === undefined) continue;
-        const content = parse(t, `history/${v.id}.json`);
+        const m = { id: v.id, time: v.time, ...(v.restoredFrom ? { restoredFrom: v.restoredFrom } : {}) };
+        const whole = text(`${dir}history/${v.id}.json`);
+        const delta = whole === undefined ? text(`${dir}history/${v.id}.delta.json`) : undefined;
+        let content: unknown = null;
+        try {
+          if (whole !== undefined) content = parse(whole, `history/${v.id}.json`);
+          else if (delta !== undefined && newer !== null) content = applyDelta(newer, parse(delta, `history/${v.id}.delta.json`) as Delta);
+        } catch { content = null; }
+        newer = content;
+        if (content === null) continue; // missing or unreadable: left out
         const dict = legacy || (isObject(content) && "words" in content) ? content as DictionaryFile : joinDictionary(content as Partial<Record<PartName, unknown>>);
-        versions.push({ id: v.id, time: v.time, ...(v.restoredFrom ? { restoredFrom: v.restoredFrom } : {}), text: JSON.stringify(dict) });
+        read.push({ ...m, file: dict });
       }
     }
   }
+  const versions = chainFromFiles(read);
   const known = new Set([...PARTS.map((n) => `${dir}${n}.json`), main.name]);
   const ignored = entries.map((e) => e.name).filter((n) => !known.has(n) && !n.startsWith(`${dir}history/`));
   return { name: nameOf(file, folder), text: JSON.stringify(file, null, 2) + "\n", versions, ...(ignored.length ? { ignored } : {}) };
