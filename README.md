@@ -22,10 +22,11 @@ node src/node/cli.ts examples/stress.json forms tal --filter "number=sg"
 node src/node/cli.ts examples/stress.json check               # deliberate collisions: exit 1
 node src/node/cli.ts examples/stress.json spelling            # deliberate spelling problems: exit 1
 node src/node/cli.ts examples/stress.json ipa talkari ngalo
+node src/node/cli.ts examples/spanish.json forms pens --filter "tense_mood=pres"   # a natural language
 node src/node/cli.ts language/language.json alphabet linguistics.md --stress latin
 node src/node/cli.ts language/language.json forms tel --filter "case=nom" --ipa
 node src/node/cli.ts language/language.json export language.zip   # for File › Import in the page
-npm test                         # 31 tests
+npm test                         # 35 tests
 npm run build                    # emits dist/ (JS + .d.ts)
 ```
 
@@ -38,11 +39,31 @@ npm run site                 # build the website into site/: plain static files 
 node src/node/web.ts         # or try it locally: http://127.0.0.1:8080/  (--port N, --host ADDR)
 ```
 
+**Publishing.** The live site runs on Cloudflare Workers as static assets,
+configured in `wrangler.jsonc` (which serves `site/`). The Cloudflare build
+settings:
+
+| Setting | Value |
+|---|---|
+| Build command | `npm run site` |
+| Deploy command | `npx wrangler deploy` |
+| Non-production branch deploy command | `npx wrangler versions upload` |
+| Build variable | `NODE_VERSION` = `24` (the build needs Node 22.18 or newer) |
+
+Any other static host works too: upload the `site/` folder. Browser storage
+belongs to one web address, so languages kept on one address (or on a preview
+deployment) don't appear on another. Visitors move them with Save and Import.
+
 **Where languages live.** Everything happens in the visitor's browser. Languages
 are kept in the browser's own storage (IndexedDB) on their device, never on a
 server. So the website is just static files: any static host works, in any
 folder, with no server code and nothing to store. The local server
 (`src/node/web.ts`) only serves those same files, for development.
+
+**Examples.** The Open page lists example languages (`examples/spanish.json`,
+copied into `site/examples/` by the build); opening one makes the visitor's own
+copy. Which files are published is the `EXAMPLES` list in `src/node/site.ts`.
+What natural languages still need is listed in `realistic-languages.md`.
 
 The menu, in order:
 - **File**: Open, New language and Import; Save and Duplicate act straight away.
@@ -155,7 +176,8 @@ src/
   node/history.ts saved versions of a file (undo, restore)
 web/              the web page (index.html, app.js, classes.js, pos.js, files.js, spelling.js, storage.js, style.css)
 language/         language.json: the language being designed (see language.md, linguistics.md)
-examples/         stress.json: a test language that exercises every feature (not a design)
+examples/         stress.json: a test language that exercises every feature (not a design);
+                  spanish.json: a subset of Spanish, a natural-language test and the site's example
 test/             node:test suite; fixtures/language.json is a fixed copy of the language file
 ```
 
@@ -180,7 +202,8 @@ test/             node:test suite; fixtures/language.json is a fixed copy of the
 ```
 
 **Alphabet and pronunciation.** `orthography.graphemes` maps each grapheme to
-`{ "ipa": "pːʲ", "class": "consonant" }` (or `"vowel"`), and `orthography.stress`
+`{ "ipa": "pːʲ", "class": "consonant" }` (or `"vowel"`; a consonant with `"ipa": ""`
+is silent, like Spanish ⟨h⟩), and `orthography.stress`
 picks a stress rule: `none` (default), `initial`, `final`, `penult` or `latin`
 (disyllables on the first syllable, longer words on the penult if it is heavy,
 otherwise the antepenult). Rather than writing graphemes by hand, import them
@@ -188,7 +211,7 @@ from a Markdown description of the language: File › Alphabet in the page, or
 `alphabet FILE.md` in the CLI. Either reads every table with Graph and Phone
 columns. A table under a heading containing "consonant" or "vowel" gives that
 kind of letter, or a Class column can say so for each row. Other columns (e.g.
-Transcribe) are kept with each letter. HTML comments are skipped. Re-import
+Transcribe) are kept with each letter; a Phone of `∅` or `-` makes a silent letter. HTML comments are skipped. Re-import
 after editing the file: letter classes and spelling rules stay as they are.
 
 A form is transcribed by matching graphemes longest first, so `pp̦` wins over

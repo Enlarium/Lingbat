@@ -791,3 +791,40 @@ test("statistics: letters, multigraphs and syncretism", () => {
   assert.deepEqual([row.always, row.partly, row.words], [1, 0, 2]);
   assert.equal(statistics(lex, { pos: "verb" }).strings_analysed, 0);
 });
+
+// ---- a natural language: a subset of Spanish (examples/spanish.json) ------------------------
+
+const spanish = (): DictionaryFile => JSON.parse(readFileSync(new URL("../examples/spanish.json", import.meta.url), "utf8"));
+
+test("spanish sample: nouns, adjectives and verbs give the real forms", () => {
+  const lex = new Lexicon(spanish());
+  const form = (stem: string, pos: string, key: string) => {
+    const w = lex.words.find((x) => x.stem === stem && x.pos === pos)!;
+    return lex.paradigm(w.id).find((c) => c.key === key)!.forms.join("/");
+  };
+  const pl = (stem: string) => form(stem, "noun", "number=pl");
+  assert.deepEqual(["casa", "papel", "luz", "canción", "crisis", "joven"].map(pl), ["casas", "papeles", "luces", "canciones", "crisis", "jóvenes"]);
+  assert.deepEqual(["gender=m|number=sg", "gender=f|number=sg", "gender=m|number=pl", "gender=f|number=pl"].map((k) => form("buen", "adjective", k)),
+    ["bueno", "buena", "buenos", "buenas"]);
+  assert.deepEqual([form("verde", "adjective", "gender=f|number=pl"), form("feliz", "adjective", "gender=m|number=pl")], ["verdes", "felices"]);
+  const v = (stem: string, tm: string, p: string, n: string) => form(stem, "verb", `tense_mood=${tm}|person=${p}|verb_number=${n}`);
+  assert.equal(v("habl", "pres", "1", "pl"), "hablamos");
+  assert.equal(v("busc", "pret", "1", "sg"), "busqué");                                      // c → qu before e
+  assert.equal(v("lleg", "subj", "3", "sg"), "llegue");                                      // g → gu
+  assert.equal(v("empez", "pret", "1", "sg"), "empecé");                                     // z → c
+  assert.deepEqual([v("pens", "pres", "1", "sg"), v("pens", "pres", "1", "pl")], ["pienso", "pensamos"]); // stressed stem only
+  assert.equal(v("empez", "subj", "3", "pl"), "empiecen");                                   // stem change and spelling change
+  assert.equal(v("mov", "subj", "1", "sg"), "mueva");
+  assert.deepEqual([v("viv", "pres", "1", "pl"), v("viv", "fut", "3", "sg"), v("viv", "impf", "1", "sg")], ["vivimos", "vivirá", "vivía"]);
+  assert.equal(v("habl", "subj_impf", "1", "sg"), "hablara/hablase");                       // variants
+  assert.equal(form("habl", "verb", "tense_mood=part|participle_gender=f|verb_number=pl"), "habladas");
+  assert.equal(form("escrib", "verb", "tense_mood=part|participle_gender=m|verb_number=sg"), "escrito");
+  assert.equal(form("viv", "verb", "tense_mood=ger"), "viviendo");
+
+  assert.equal(lex.intrinsicValues(lex.words.find((w) => w.stem === "mano")!.id).gender, "f");
+  assert.equal(lex.spellingProblems().length, 0);
+  const clashes = lex.findCollisions();                                                      // only the real homograph bajo/baja/bajas
+  assert.deepEqual(clashes.map((c) => c.key).sort(), ["baja", "bajas", "bajo"]);
+  assert.equal(lex.orthography.transcribe("hombre").ipa.includes("h"), false);              // silent h
+  assert.ok(lex.orthography.transcribe("canción").ipa.includes("θjon"));                     // ció is one syllable
+});

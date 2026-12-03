@@ -58,7 +58,8 @@ export class Orthography {
     for (const [graph, g] of Object.entries(graphemes)) {
       const where = `orthography.graphemes "${graph}"`;
       if (!graph) throw new DictionaryError("orthography.graphemes: empty grapheme");
-      if (!g || typeof g.ipa !== "string" || !g.ipa) throw new DictionaryError(`${where}: 'ipa' must be a non-empty string`);
+      if (!g || typeof g.ipa !== "string") throw new DictionaryError(`${where}: 'ipa' must be a string`);
+      if (!g.ipa && g.class !== "consonant") throw new DictionaryError(`${where}: only a consonant can be silent (empty pronunciation)`);
       if (g.class !== "consonant" && g.class !== "vowel") throw new DictionaryError(`${where}: 'class' must be "consonant" or "vowel"`);
       const k = this.key(graph);
       const prev = this.graphemes.get(k);
@@ -176,7 +177,7 @@ export class Orthography {
 
   private segments(g: GraphemeDef): Segment[] {
     const long = (s: string): 1 | 2 => (s.includes("ː") || s.includes("̯") ? 2 : 1);
-    if (g.class === "consonant") return [{ ipa: g.ipa, vowel: false, length: long(g.ipa) }];
+    if (g.class === "consonant") return g.ipa ? [{ ipa: g.ipa, vowel: false, length: long(g.ipa) }] : []; // a silent letter adds no sound
     const at = g.ipa.search(IPA_VOWEL);
     const onset = at > 0 ? g.ipa.slice(0, at) : "";
     const nucleus = at > 0 ? g.ipa.slice(at) : g.ipa;

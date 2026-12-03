@@ -13,6 +13,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { EXAMPLES } from "./site.ts";
 
 const HELP = `Usage: lingbat-web [--port N] [--host ADDR]
 
@@ -25,6 +26,7 @@ const here = fileURLToPath(new URL(".", import.meta.url));
 // Works from both src/node/*.ts and dist/node/*.js: the library is one level up, the page two.
 const LIB_DIR = resolve(here, "..");
 const WEB_DIR = resolve(here, "../../web");
+const EXAMPLES_DIR = resolve(here, "../../examples");
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -61,6 +63,14 @@ function serveWeb(res: ServerResponse, path: string): boolean {
   return true;
 }
 
+/** /examples/spanish.json: the example languages offered on the Open page. */
+function serveExample(res: ServerResponse, path: string): boolean {
+  const name = /^\/examples\/([\w-]+\.json)$/.exec(path)?.[1];
+  if (!name || !EXAMPLES.includes(name)) return false;
+  send(res, 200, readFileSync(resolve(EXAMPLES_DIR, name), "utf8"), "application/json; charset=utf-8");
+  return true;
+}
+
 // stripTypeScriptTypes is marked experimental; that warning would only confuse people running the server.
 const emitWarning = process.emitWarning.bind(process);
 process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
@@ -93,6 +103,7 @@ function main(): void {
       const p = new URL(req.url ?? "/", "http://x").pathname;
       if (p.startsWith("/lib/")) return serveLib(res, p.slice(5));
       if (serveWeb(res, p)) return;
+      if (serveExample(res, p)) return;
       send(res, 404, "not found");
     } catch (e) {
       console.error(e);

@@ -92,7 +92,33 @@ export function createFileManager(ui) {
                 l.id === state.langId ? h("span", { class: "tag" }, "open") : h("button", { onclick: () => openLanguage(l.id) }, "Open"),
                 h("button", { class: "danger", onclick: () => removeLanguage(l, box) }, "Delete"))))))
         : h("p", {}, "No languages here yet. Start a ", h("a", { class: "word-link", onclick: () => ui.go("new") }, "new language"), ", or ",
-            h("a", { class: "word-link", onclick: () => ui.go("import") }, "import"), " one you saved."));
+            h("a", { class: "word-link", onclick: () => ui.go("import") }, "import"), " one you saved."),
+      h("h3", {}, "Examples"),
+      h("p", { class: "muted" }, "Opening an example makes your own copy in this browser, to look around or change freely."),
+      h("table", { class: "languages" },
+        h("tbody", {}, EXAMPLES.map((ex) => h("tr", {},
+          h("td", {}, h("strong", {}, ex.title)),
+          h("td", { class: "muted" }, ex.about),
+          h("td", { class: "actions" }, h("button", { onclick: () => openExample(ex, box) }, "Try it")))))));
+  }
+
+  /** Example languages bundled with the site (examples/ next to the page). */
+  const EXAMPLES = [
+    { file: "spanish.json", title: "Spanish (sample)", about: "A small part of a natural language: regular and stem-changing verbs of all three conjugations, nouns with gender, and adjectives." },
+  ];
+
+  async function openExample(ex, box) {
+    try {
+      const res = await fetch(new URL(`examples/${ex.file}`, document.baseURI));
+      if (!res.ok) throw new Error(`the example couldn't be downloaded (${res.status})`);
+      const checked = Lexicon.fromJSON(await res.text());
+      const name = await freeName(checked.getProperty("name") ?? ex.title);
+      await openLanguage(await storage.create(name, withName(checked.serialize(), name)), `Opened a copy of the example as “${name}”`);
+    } catch (e) {
+      const out = h("div", { class: "section-msg" });
+      box.append(out);
+      msg(out, "error", `Can't open the example: ${errorText(e)}`);
+    }
   }
 
   async function removeLanguage(l, box) {
@@ -204,7 +230,7 @@ export function createFileManager(ui) {
     // The letter form: edit the selected letter, or add a new one.
     const cur = selectedLetter !== null ? graphemes[selectedLetter] : null;
     const spell = h("input", { value: selectedLetter ?? "", class: "short letter-input", placeholder: "e.g. th" });
-    const ipa = h("input", { value: cur?.ipa ?? "", class: "short ipa-input", placeholder: "e.g. θ" });
+    const ipa = h("input", { value: cur?.ipa ?? "", class: "short ipa-input", placeholder: "e.g. θ (empty: silent)" });
     const kind = h("select", {}, h("option", { value: "consonant" }, "consonant"), h("option", { value: "vowel" }, "vowel"));
     kind.value = cur?.class ?? "consonant";
     const read = () => {
@@ -212,7 +238,7 @@ export function createFileManager(ui) {
       const p = ipa.value.normalize("NFC").trim().replace(/^[/[]|[/\]]$/g, "");
       if (!g) { msg(out, "error", "Write the letter."); return null; }
       if (/\s/.test(g)) { msg(out, "error", "A letter can't contain spaces."); return null; }
-      if (!p) { msg(out, "error", "Give its pronunciation (IPA)."); return null; }
+      if (!p && kind.value !== "consonant") { msg(out, "error", "Give its pronunciation (IPA); only a consonant can be silent."); return null; }
       return { g, p };
     };
     const add = () => {
@@ -221,7 +247,7 @@ export function createFileManager(ui) {
       if (v.g in graphemes) return msg(out, "error", `⟨${v.g}⟩ is already in the alphabet: click it to edit it.`);
       selectedLetter = null;
       focusLetterInput = true;
-      setLetters({ ...graphemes, [v.g]: { ipa: v.p, class: kind.value } }, `Added ⟨${v.g}⟩ /${v.p}/.`);
+      setLetters({ ...graphemes, [v.g]: { ipa: v.p, class: kind.value } }, `Added ⟨${v.g}⟩ ${v.p ? `/${v.p}/` : "(silent)"}.`);
     };
     const update = () => {
       const v = read();
@@ -269,7 +295,7 @@ export function createFileManager(ui) {
             h("div", { class: "letters" }, rows.map(([g, d]) => h("button", {
               type: "button", class: g === selectedLetter ? "letter selected" : "letter", title: "Edit",
               onclick: () => { selectedLetter = g; renderAlphabet(box); },
-            }, h("strong", {}, g), h("span", { class: "ipa" }, `/${d.ipa}/`)))))
+            }, h("strong", {}, g), h("span", { class: "ipa" }, d.ipa ? `/${d.ipa}/` : "silent")))))
         : null;
     };
 

@@ -1,0 +1,1150 @@
+{
+  "format_version": 2,
+  "name": "Español (sample)",
+  "description": "A small subset of Spanish: regular and stem-changing verbs of all three conjugations, nouns and adjectives. An example of a natural language in Lingbat; see the notes on some lexemes.",
+  "orthography": {
+    "graphemes": {
+      "a": {
+        "ipa": "a",
+        "class": "vowel"
+      },
+      "e": {
+        "ipa": "e",
+        "class": "vowel"
+      },
+      "i": {
+        "ipa": "i",
+        "class": "vowel"
+      },
+      "o": {
+        "ipa": "o",
+        "class": "vowel"
+      },
+      "u": {
+        "ipa": "u",
+        "class": "vowel"
+      },
+      "á": {
+        "ipa": "a",
+        "class": "vowel"
+      },
+      "é": {
+        "ipa": "e",
+        "class": "vowel"
+      },
+      "í": {
+        "ipa": "i",
+        "class": "vowel"
+      },
+      "ó": {
+        "ipa": "o",
+        "class": "vowel"
+      },
+      "ú": {
+        "ipa": "u",
+        "class": "vowel"
+      },
+      "ü": {
+        "ipa": "u",
+        "class": "vowel"
+      },
+      "ie": {
+        "ipa": "je",
+        "class": "vowel"
+      },
+      "ié": {
+        "ipa": "je",
+        "class": "vowel"
+      },
+      "ia": {
+        "ipa": "ja",
+        "class": "vowel"
+      },
+      "iá": {
+        "ipa": "ja",
+        "class": "vowel"
+      },
+      "io": {
+        "ipa": "jo",
+        "class": "vowel"
+      },
+      "ió": {
+        "ipa": "jo",
+        "class": "vowel"
+      },
+      "iu": {
+        "ipa": "ju",
+        "class": "vowel"
+      },
+      "ue": {
+        "ipa": "we",
+        "class": "vowel"
+      },
+      "ué": {
+        "ipa": "we",
+        "class": "vowel"
+      },
+      "ua": {
+        "ipa": "wa",
+        "class": "vowel"
+      },
+      "uá": {
+        "ipa": "wa",
+        "class": "vowel"
+      },
+      "uo": {
+        "ipa": "wo",
+        "class": "vowel"
+      },
+      "ui": {
+        "ipa": "wi",
+        "class": "vowel"
+      },
+      "ai": {
+        "ipa": "ai̯",
+        "class": "vowel"
+      },
+      "ei": {
+        "ipa": "ei̯",
+        "class": "vowel"
+      },
+      "oi": {
+        "ipa": "oi̯",
+        "class": "vowel"
+      },
+      "au": {
+        "ipa": "au̯",
+        "class": "vowel"
+      },
+      "eu": {
+        "ipa": "eu̯",
+        "class": "vowel"
+      },
+      "ce": {
+        "ipa": "θe",
+        "class": "vowel"
+      },
+      "cé": {
+        "ipa": "θe",
+        "class": "vowel"
+      },
+      "ci": {
+        "ipa": "θi",
+        "class": "vowel"
+      },
+      "cí": {
+        "ipa": "θi",
+        "class": "vowel"
+      },
+      "cie": {
+        "ipa": "θje",
+        "class": "vowel"
+      },
+      "cié": {
+        "ipa": "θje",
+        "class": "vowel"
+      },
+      "cia": {
+        "ipa": "θja",
+        "class": "vowel"
+      },
+      "cio": {
+        "ipa": "θjo",
+        "class": "vowel"
+      },
+      "ció": {
+        "ipa": "θjo",
+        "class": "vowel"
+      },
+      "ge": {
+        "ipa": "xe",
+        "class": "vowel"
+      },
+      "gé": {
+        "ipa": "xe",
+        "class": "vowel"
+      },
+      "gi": {
+        "ipa": "xi",
+        "class": "vowel"
+      },
+      "gí": {
+        "ipa": "xi",
+        "class": "vowel"
+      },
+      "gie": {
+        "ipa": "xje",
+        "class": "vowel"
+      },
+      "gié": {
+        "ipa": "xje",
+        "class": "vowel"
+      },
+      "gia": {
+        "ipa": "xja",
+        "class": "vowel"
+      },
+      "gio": {
+        "ipa": "xjo",
+        "class": "vowel"
+      },
+      "gió": {
+        "ipa": "xjo",
+        "class": "vowel"
+      },
+      "que": {
+        "ipa": "ke",
+        "class": "vowel"
+      },
+      "qué": {
+        "ipa": "ke",
+        "class": "vowel"
+      },
+      "qui": {
+        "ipa": "ki",
+        "class": "vowel"
+      },
+      "quí": {
+        "ipa": "ki",
+        "class": "vowel"
+      },
+      "quie": {
+        "ipa": "kje",
+        "class": "vowel"
+      },
+      "quié": {
+        "ipa": "kje",
+        "class": "vowel"
+      },
+      "gue": {
+        "ipa": "ɡe",
+        "class": "vowel"
+      },
+      "gué": {
+        "ipa": "ɡe",
+        "class": "vowel"
+      },
+      "gui": {
+        "ipa": "ɡi",
+        "class": "vowel"
+      },
+      "guí": {
+        "ipa": "ɡi",
+        "class": "vowel"
+      },
+      "guie": {
+        "ipa": "ɡje",
+        "class": "vowel"
+      },
+      "guié": {
+        "ipa": "ɡje",
+        "class": "vowel"
+      },
+      "güe": {
+        "ipa": "ɡwe",
+        "class": "vowel"
+      },
+      "güé": {
+        "ipa": "ɡwe",
+        "class": "vowel"
+      },
+      "güi": {
+        "ipa": "ɡwi",
+        "class": "vowel"
+      },
+      "güí": {
+        "ipa": "ɡwi",
+        "class": "vowel"
+      },
+      "güie": {
+        "ipa": "ɡwje",
+        "class": "vowel"
+      },
+      "güié": {
+        "ipa": "ɡwje",
+        "class": "vowel"
+      },
+      "b": {
+        "ipa": "b",
+        "class": "consonant"
+      },
+      "c": {
+        "ipa": "k",
+        "class": "consonant"
+      },
+      "ch": {
+        "ipa": "tʃ",
+        "class": "consonant"
+      },
+      "d": {
+        "ipa": "d",
+        "class": "consonant"
+      },
+      "f": {
+        "ipa": "f",
+        "class": "consonant"
+      },
+      "g": {
+        "ipa": "ɡ",
+        "class": "consonant"
+      },
+      "h": {
+        "ipa": "",
+        "class": "consonant"
+      },
+      "j": {
+        "ipa": "x",
+        "class": "consonant"
+      },
+      "k": {
+        "ipa": "k",
+        "class": "consonant"
+      },
+      "l": {
+        "ipa": "l",
+        "class": "consonant"
+      },
+      "ll": {
+        "ipa": "ʎ",
+        "class": "consonant"
+      },
+      "m": {
+        "ipa": "m",
+        "class": "consonant"
+      },
+      "n": {
+        "ipa": "n",
+        "class": "consonant"
+      },
+      "ñ": {
+        "ipa": "ɲ",
+        "class": "consonant"
+      },
+      "p": {
+        "ipa": "p",
+        "class": "consonant"
+      },
+      "r": {
+        "ipa": "ɾ",
+        "class": "consonant"
+      },
+      "rr": {
+        "ipa": "r",
+        "class": "consonant"
+      },
+      "s": {
+        "ipa": "s",
+        "class": "consonant"
+      },
+      "t": {
+        "ipa": "t",
+        "class": "consonant"
+      },
+      "v": {
+        "ipa": "b",
+        "class": "consonant"
+      },
+      "w": {
+        "ipa": "w",
+        "class": "consonant"
+      },
+      "x": {
+        "ipa": "ks",
+        "class": "consonant"
+      },
+      "y": {
+        "ipa": "ʝ",
+        "class": "consonant"
+      },
+      "z": {
+        "ipa": "θ",
+        "class": "consonant"
+      }
+    },
+    "stress": "none",
+    "letter_classes": {
+      "front vowel": {
+        "spelling": "^[eiéí]"
+      }
+    },
+    "spelling_rules": [
+      {
+        "letters": {
+          "graphemes": [
+            "z"
+          ]
+        },
+        "not_followed_by": "front vowel",
+        "message": "is written c before e and i"
+      }
+    ]
+  },
+  "features": {
+    "gender": {
+      "values": [
+        "m",
+        "f"
+      ]
+    },
+    "number": {
+      "values": [
+        "sg",
+        "pl"
+      ]
+    },
+    "tense_mood": {
+      "values": [
+        "inf",
+        "ger",
+        "part",
+        "pres",
+        "pret",
+        "impf",
+        "fut",
+        "cond",
+        "subj",
+        "subj_impf"
+      ]
+    },
+    "person": {
+      "values": [
+        "1",
+        "2",
+        "3"
+      ],
+      "applies_when": "tense_mood=pres,pret,impf,fut,cond,subj,subj_impf"
+    },
+    "participle_gender": {
+      "values": [
+        "m",
+        "f"
+      ],
+      "applies_when": "tense_mood=part"
+    },
+    "verb_number": {
+      "values": [
+        "sg",
+        "pl"
+      ],
+      "applies_when": "tense_mood=pres,pret,impf,fut,cond,subj,subj_impf,part"
+    }
+  },
+  "paradigms": {
+    "noun": [
+      "number"
+    ],
+    "adjective": [
+      "gender",
+      "number"
+    ],
+    "verb": [
+      "tense_mood",
+      "person",
+      "participle_gender",
+      "verb_number"
+    ]
+  },
+  "intrinsic": {
+    "noun": [
+      "gender"
+    ]
+  },
+  "patterns": {
+    "noun -s": {
+      "pos": "noun",
+      "description": "Ends in a vowel: plural -s (casa, casas).",
+      "slots": [
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "pl": "s"
+          }
+        }
+      ]
+    },
+    "noun -es": {
+      "pos": "noun",
+      "description": "Ends in a consonant: plural -es (papel, papeles; luz, luces; canción, canciones).",
+      "slots": [
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "pl": "es"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "z\\+e",
+          "replace": "c+e"
+        },
+        {
+          "match": "á(n|s)\\+es",
+          "replace": "a$1+es"
+        },
+        {
+          "match": "é(n|s)\\+es",
+          "replace": "e$1+es"
+        },
+        {
+          "match": "í(n|s)\\+es",
+          "replace": "i$1+es"
+        },
+        {
+          "match": "ó(n|s)\\+es",
+          "replace": "o$1+es"
+        },
+        {
+          "match": "ú(n|s)\\+es",
+          "replace": "u$1+es"
+        }
+      ]
+    },
+    "noun invariable": {
+      "pos": "noun",
+      "description": "The same in the plural (la crisis, las crisis).",
+      "extends": "noun -s",
+      "uninflected": [
+        "number"
+      ]
+    },
+    "adjective -o": {
+      "pos": "adjective",
+      "description": "Four forms (bueno, buena, buenos, buenas).",
+      "slots": [
+        {
+          "name": "gender",
+          "features": [
+            "gender"
+          ],
+          "affix": {
+            "m": "o",
+            "f": "a"
+          }
+        },
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "pl": "s"
+          }
+        }
+      ]
+    },
+    "adjective -e": {
+      "pos": "adjective",
+      "description": "Same for both genders (verde, verdes).",
+      "uninflected": [
+        "gender"
+      ],
+      "slots": [
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "pl": "s"
+          }
+        }
+      ]
+    },
+    "adjective consonant": {
+      "pos": "adjective",
+      "description": "Same for both genders; plural -es (azul, azules; feliz, felices).",
+      "uninflected": [
+        "gender"
+      ],
+      "slots": [
+        {
+          "name": "number",
+          "features": [
+            "number"
+          ],
+          "affix": {
+            "sg": "",
+            "pl": "es"
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "z\\+e",
+          "replace": "c+e"
+        },
+        {
+          "match": "á(n|s)\\+es",
+          "replace": "a$1+es"
+        },
+        {
+          "match": "é(n|s)\\+es",
+          "replace": "e$1+es"
+        },
+        {
+          "match": "í(n|s)\\+es",
+          "replace": "i$1+es"
+        },
+        {
+          "match": "ó(n|s)\\+es",
+          "replace": "o$1+es"
+        },
+        {
+          "match": "ú(n|s)\\+es",
+          "replace": "u$1+es"
+        }
+      ]
+    },
+    "verb -ar": {
+      "pos": "verb",
+      "description": "First conjugation (hablar). Spelling changes before e: c → qu, g → gu, z → c (busqué, llegué, empecé).",
+      "slots": [
+        {
+          "name": "ending",
+          "features": [
+            "tense_mood",
+            "person",
+            "participle_gender",
+            "verb_number"
+          ],
+          "affix": {
+            "inf": "ar",
+            "ger": "ando",
+            "part.m.sg": "ado",
+            "part.f.sg": "ada",
+            "part.m.pl": "ados",
+            "part.f.pl": "adas",
+            "pres.1.sg": "o",
+            "pres.2.sg": "as",
+            "pres.3.sg": "a",
+            "pres.1.pl": "amos",
+            "pres.2.pl": "áis",
+            "pres.3.pl": "an",
+            "pret.1.sg": "é",
+            "pret.2.sg": "aste",
+            "pret.3.sg": "ó",
+            "pret.1.pl": "amos",
+            "pret.2.pl": "asteis",
+            "pret.3.pl": "aron",
+            "impf.1.sg": "aba",
+            "impf.2.sg": "abas",
+            "impf.3.sg": "aba",
+            "impf.1.pl": "ábamos",
+            "impf.2.pl": "abais",
+            "impf.3.pl": "aban",
+            "fut.1.sg": "aré",
+            "fut.2.sg": "arás",
+            "fut.3.sg": "ará",
+            "fut.1.pl": "aremos",
+            "fut.2.pl": "aréis",
+            "fut.3.pl": "arán",
+            "cond.1.sg": "aría",
+            "cond.2.sg": "arías",
+            "cond.3.sg": "aría",
+            "cond.1.pl": "aríamos",
+            "cond.2.pl": "aríais",
+            "cond.3.pl": "arían",
+            "subj.1.sg": "e",
+            "subj.2.sg": "es",
+            "subj.3.sg": "e",
+            "subj.1.pl": "emos",
+            "subj.2.pl": "éis",
+            "subj.3.pl": "en",
+            "subj_impf.1.sg": [
+              "ara",
+              "ase"
+            ],
+            "subj_impf.2.sg": [
+              "aras",
+              "ases"
+            ],
+            "subj_impf.3.sg": [
+              "ara",
+              "ase"
+            ],
+            "subj_impf.1.pl": [
+              "áramos",
+              "ásemos"
+            ],
+            "subj_impf.2.pl": [
+              "arais",
+              "aseis"
+            ],
+            "subj_impf.3.pl": [
+              "aran",
+              "asen"
+            ]
+          }
+        }
+      ],
+      "phonology": [
+        {
+          "match": "c\\+([eé])",
+          "replace": "qu+$1"
+        },
+        {
+          "match": "g\\+([eé])",
+          "replace": "gu+$1"
+        },
+        {
+          "match": "z\\+([eé])",
+          "replace": "c+$1"
+        }
+      ]
+    },
+    "verb -ar e→ie": {
+      "extends": "verb -ar",
+      "description": "-ar with e → ie in stressed stems (pensar: pienso, pensamos).",
+      "stems": {
+        "strong": [
+          {
+            "match": "e([^aeiouáéíóú]*)$",
+            "replace": "ie$1"
+          }
+        ]
+      },
+      "stem_selection": [
+        {
+          "when": "tense_mood=pres,subj|verb_number=sg",
+          "stem": "strong"
+        },
+        {
+          "when": "tense_mood=pres,subj|person=3|verb_number=pl",
+          "stem": "strong"
+        }
+      ]
+    },
+    "verb -ar o→ue": {
+      "extends": "verb -ar",
+      "description": "-ar with o → ue in stressed stems (contar: cuento, contamos).",
+      "stems": {
+        "strong": [
+          {
+            "match": "o([^aeiouáéíóú]*)$",
+            "replace": "ue$1"
+          }
+        ]
+      },
+      "stem_selection": [
+        {
+          "when": "tense_mood=pres,subj|verb_number=sg",
+          "stem": "strong"
+        },
+        {
+          "when": "tense_mood=pres,subj|person=3|verb_number=pl",
+          "stem": "strong"
+        }
+      ]
+    },
+    "verb -er": {
+      "pos": "verb",
+      "description": "Second conjugation (comer).",
+      "slots": [
+        {
+          "name": "ending",
+          "features": [
+            "tense_mood",
+            "person",
+            "participle_gender",
+            "verb_number"
+          ],
+          "affix": {
+            "inf": "er",
+            "ger": "iendo",
+            "part.m.sg": "ido",
+            "part.f.sg": "ida",
+            "part.m.pl": "idos",
+            "part.f.pl": "idas",
+            "pres.1.sg": "o",
+            "pres.2.sg": "es",
+            "pres.3.sg": "e",
+            "pres.1.pl": "emos",
+            "pres.2.pl": "éis",
+            "pres.3.pl": "en",
+            "pret.1.sg": "í",
+            "pret.2.sg": "iste",
+            "pret.3.sg": "ió",
+            "pret.1.pl": "imos",
+            "pret.2.pl": "isteis",
+            "pret.3.pl": "ieron",
+            "impf.1.sg": "ía",
+            "impf.2.sg": "ías",
+            "impf.3.sg": "ía",
+            "impf.1.pl": "íamos",
+            "impf.2.pl": "íais",
+            "impf.3.pl": "ían",
+            "fut.1.sg": "eré",
+            "fut.2.sg": "erás",
+            "fut.3.sg": "erá",
+            "fut.1.pl": "eremos",
+            "fut.2.pl": "eréis",
+            "fut.3.pl": "erán",
+            "cond.1.sg": "ería",
+            "cond.2.sg": "erías",
+            "cond.3.sg": "ería",
+            "cond.1.pl": "eríamos",
+            "cond.2.pl": "eríais",
+            "cond.3.pl": "erían",
+            "subj.1.sg": "a",
+            "subj.2.sg": "as",
+            "subj.3.sg": "a",
+            "subj.1.pl": "amos",
+            "subj.2.pl": "áis",
+            "subj.3.pl": "an",
+            "subj_impf.1.sg": [
+              "iera",
+              "iese"
+            ],
+            "subj_impf.2.sg": [
+              "ieras",
+              "ieses"
+            ],
+            "subj_impf.3.sg": [
+              "iera",
+              "iese"
+            ],
+            "subj_impf.1.pl": [
+              "iéramos",
+              "iésemos"
+            ],
+            "subj_impf.2.pl": [
+              "ierais",
+              "ieseis"
+            ],
+            "subj_impf.3.pl": [
+              "ieran",
+              "iesen"
+            ]
+          }
+        }
+      ]
+    },
+    "verb -er e→ie": {
+      "extends": "verb -er",
+      "description": "-er with e → ie (entender: entiendo, entendemos).",
+      "stems": {
+        "strong": [
+          {
+            "match": "e([^aeiouáéíóú]*)$",
+            "replace": "ie$1"
+          }
+        ]
+      },
+      "stem_selection": [
+        {
+          "when": "tense_mood=pres,subj|verb_number=sg",
+          "stem": "strong"
+        },
+        {
+          "when": "tense_mood=pres,subj|person=3|verb_number=pl",
+          "stem": "strong"
+        }
+      ]
+    },
+    "verb -er o→ue": {
+      "extends": "verb -er",
+      "description": "-er with o → ue (mover: muevo, movemos).",
+      "stems": {
+        "strong": [
+          {
+            "match": "o([^aeiouáéíóú]*)$",
+            "replace": "ue$1"
+          }
+        ]
+      },
+      "stem_selection": [
+        {
+          "when": "tense_mood=pres,subj|verb_number=sg",
+          "stem": "strong"
+        },
+        {
+          "when": "tense_mood=pres,subj|person=3|verb_number=pl",
+          "stem": "strong"
+        }
+      ]
+    },
+    "verb -ir": {
+      "extends": "verb -er",
+      "description": "Third conjugation (vivir): -er endings except where they differ.",
+      "affix_overrides": {
+        "ending": {
+          "inf": "ir",
+          "pres.1.pl": "imos",
+          "pres.2.pl": "ís",
+          "fut.1.sg": "iré",
+          "fut.2.sg": "irás",
+          "fut.3.sg": "irá",
+          "fut.1.pl": "iremos",
+          "fut.2.pl": "iréis",
+          "fut.3.pl": "irán",
+          "cond.1.sg": "iría",
+          "cond.2.sg": "irías",
+          "cond.3.sg": "iría",
+          "cond.1.pl": "iríamos",
+          "cond.2.pl": "iríais",
+          "cond.3.pl": "irían"
+        }
+      }
+    }
+  },
+  "words": [
+    {
+      "stem": "casa",
+      "pos": "noun",
+      "pattern": "noun -s",
+      "gloss": "house",
+      "intrinsic": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "libro",
+      "pos": "noun",
+      "pattern": "noun -s",
+      "gloss": "book",
+      "intrinsic": {
+        "gender": "m"
+      }
+    },
+    {
+      "stem": "mano",
+      "pos": "noun",
+      "pattern": "noun -s",
+      "gloss": "hand",
+      "intrinsic": {
+        "gender": "f"
+      },
+      "note": "Feminine although it ends in -o."
+    },
+    {
+      "stem": "día",
+      "pos": "noun",
+      "pattern": "noun -s",
+      "gloss": "day",
+      "intrinsic": {
+        "gender": "m"
+      },
+      "note": "Masculine although it ends in -a."
+    },
+    {
+      "stem": "papel",
+      "pos": "noun",
+      "pattern": "noun -es",
+      "gloss": "paper",
+      "intrinsic": {
+        "gender": "m"
+      }
+    },
+    {
+      "stem": "ciudad",
+      "pos": "noun",
+      "pattern": "noun -es",
+      "gloss": "city",
+      "intrinsic": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "luz",
+      "pos": "noun",
+      "pattern": "noun -es",
+      "gloss": "light",
+      "intrinsic": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "canción",
+      "pos": "noun",
+      "pattern": "noun -es",
+      "gloss": "song",
+      "intrinsic": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "crisis",
+      "pos": "noun",
+      "pattern": "noun invariable",
+      "gloss": "crisis",
+      "intrinsic": {
+        "gender": "f"
+      }
+    },
+    {
+      "stem": "lunes",
+      "pos": "noun",
+      "pattern": "noun invariable",
+      "gloss": "Monday",
+      "intrinsic": {
+        "gender": "m"
+      }
+    },
+    {
+      "stem": "joven",
+      "pos": "noun",
+      "pattern": "noun -es",
+      "gloss": "young person",
+      "intrinsic": {
+        "gender": "m"
+      },
+      "overrides": {
+        "number=pl": "jóvenes"
+      },
+      "note": "The plural gains a written accent to keep the stress: jóvenes."
+    },
+    {
+      "stem": "buen",
+      "pos": "adjective",
+      "pattern": "adjective -o",
+      "gloss": "good"
+    },
+    {
+      "stem": "baj",
+      "pos": "adjective",
+      "pattern": "adjective -o",
+      "gloss": "short, low",
+      "note": "Shares the form bajo with the verb bajar (I lower): a real homograph."
+    },
+    {
+      "stem": "alt",
+      "pos": "adjective",
+      "pattern": "adjective -o",
+      "gloss": "tall, high"
+    },
+    {
+      "stem": "verde",
+      "pos": "adjective",
+      "pattern": "adjective -e",
+      "gloss": "green"
+    },
+    {
+      "stem": "grande",
+      "pos": "adjective",
+      "pattern": "adjective -e",
+      "gloss": "big"
+    },
+    {
+      "stem": "azul",
+      "pos": "adjective",
+      "pattern": "adjective consonant",
+      "gloss": "blue"
+    },
+    {
+      "stem": "feliz",
+      "pos": "adjective",
+      "pattern": "adjective consonant",
+      "gloss": "happy"
+    },
+    {
+      "stem": "habl",
+      "pos": "verb",
+      "pattern": "verb -ar",
+      "gloss": "speak"
+    },
+    {
+      "stem": "baj",
+      "pos": "verb",
+      "pattern": "verb -ar",
+      "gloss": "lower, go down"
+    },
+    {
+      "stem": "busc",
+      "pos": "verb",
+      "pattern": "verb -ar",
+      "gloss": "look for"
+    },
+    {
+      "stem": "lleg",
+      "pos": "verb",
+      "pattern": "verb -ar",
+      "gloss": "arrive"
+    },
+    {
+      "stem": "pens",
+      "pos": "verb",
+      "pattern": "verb -ar e→ie",
+      "gloss": "think"
+    },
+    {
+      "stem": "empez",
+      "pos": "verb",
+      "pattern": "verb -ar e→ie",
+      "gloss": "begin",
+      "note": "Both a stem change (empiezo) and a spelling change (empecé)."
+    },
+    {
+      "stem": "cont",
+      "pos": "verb",
+      "pattern": "verb -ar o→ue",
+      "gloss": "count, tell"
+    },
+    {
+      "stem": "com",
+      "pos": "verb",
+      "pattern": "verb -er",
+      "gloss": "eat"
+    },
+    {
+      "stem": "aprend",
+      "pos": "verb",
+      "pattern": "verb -er",
+      "gloss": "learn"
+    },
+    {
+      "stem": "entend",
+      "pos": "verb",
+      "pattern": "verb -er e→ie",
+      "gloss": "understand"
+    },
+    {
+      "stem": "mov",
+      "pos": "verb",
+      "pattern": "verb -er o→ue",
+      "gloss": "move"
+    },
+    {
+      "stem": "viv",
+      "pos": "verb",
+      "pattern": "verb -ir",
+      "gloss": "live"
+    },
+    {
+      "stem": "escrib",
+      "pos": "verb",
+      "pattern": "verb -ir",
+      "gloss": "write",
+      "overrides": {
+        "tense_mood=part|participle_gender=m|verb_number=sg": "escrito",
+        "tense_mood=part|participle_gender=f|verb_number=sg": "escrita",
+        "tense_mood=part|participle_gender=m|verb_number=pl": "escritos",
+        "tense_mood=part|participle_gender=f|verb_number=pl": "escritas"
+      },
+      "note": "Irregular past participle: escrito."
+    },
+    {
+      "stem": "abr",
+      "pos": "verb",
+      "pattern": "verb -ir",
+      "gloss": "open",
+      "overrides": {
+        "tense_mood=part|participle_gender=m|verb_number=sg": "abierto",
+        "tense_mood=part|participle_gender=f|verb_number=sg": "abierta",
+        "tense_mood=part|participle_gender=m|verb_number=pl": "abiertos",
+        "tense_mood=part|participle_gender=f|verb_number=pl": "abiertas"
+      },
+      "note": "Irregular past participle: abierto."
+    }
+  ]
+}

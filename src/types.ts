@@ -102,7 +102,10 @@ export interface WordDef {
 }
 
 export interface GraphemeDef {
-  /** Phonemic IPA, without slashes, e.g. "pːʲ". A vowel's leading consonants ("ʔhɑː") belong to the onset. */
+  /**
+   * Phonemic IPA, without slashes, e.g. "pːʲ". A vowel's leading consonants ("ʔhɑː")
+   * belong to the onset. Empty for a silent letter (consonants only, e.g. Spanish h).
+   */
   ipa: string;
   class: "consonant" | "vowel";
   /** Other columns of the alphabet table (e.g. "transcribe") are kept as they are. */

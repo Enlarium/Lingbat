@@ -3,6 +3,7 @@
 //
 //   OUT_DIR/index.html, app.js, …    the page (web/)
 //   OUT_DIR/lib/*.js                 the library (src/*.ts with the types removed)
+//   OUT_DIR/examples/*.json          example languages offered on the Open page
 //
 // Put OUT_DIR on any static host (it may live in a subfolder). Languages are kept in
 // each visitor's browser and saved by downloading, so no server code is needed.
@@ -13,6 +14,8 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MARKER = ".inflection-site";
+/** Example languages published with the site (the others in examples/ are only for tests). */
+export const EXAMPLES = ["spanish.json"];
 
 // stripTypeScriptTypes is marked experimental; the warning isn't useful here.
 const emitWarning = process.emitWarning.bind(process);
@@ -47,6 +50,11 @@ export function buildSite(out: string): string[] {
     if (!f.endsWith(".ts") || f.endsWith(".d.ts")) continue;
     writeFileSync(join(out, "lib", f.replace(/\.ts$/, ".js")), toBrowserJs(readFileSync(join(src, f), "utf8")));
     written.push(`lib/${f.replace(/\.ts$/, ".js")}`);
+  }
+  mkdirSync(join(out, "examples"));
+  for (const f of EXAMPLES) {
+    writeFileSync(join(out, "examples", f), readFileSync(resolve(here, "../../examples", f)));
+    written.push(`examples/${f}`);
   }
   return written;
 }

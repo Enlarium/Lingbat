@@ -51,11 +51,12 @@ export function parseAlphabet(markdown: string): Record<string, GraphemeDef> {
       const graph = (row[g] ?? "").normalize("NFC");
       const ipa = (row[p] ?? "").replace(/^[/[]\s*|\s*[/\]]$/g, "").normalize("NFC");
       if (!graph || !ipa) continue;
+      const sound = ipa === "∅" || ipa === "-" ? "" : ipa; // a silent letter
       const prev = out[graph];
-      if (prev && (prev.ipa !== ipa || prev.class !== cls)) {
+      if (prev && (prev.ipa !== sound || prev.class !== cls)) {
         throw new DictionaryError(`grapheme "${graph}" is defined twice: /${prev.ipa}/ (line ${where.get(graph)}) and /${ipa}/ (line ${i + 1})`);
       }
-      const def: GraphemeDef = { ipa, class: cls };
+      const def: GraphemeDef = { ipa: sound, class: cls };
       head.forEach((name, col) => {
         if (col === g || col === p || col === c || !name) return;
         const v = (row[col] ?? "").trim();
